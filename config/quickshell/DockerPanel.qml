@@ -9,8 +9,7 @@ ColumnLayout {
     id: dp
     spacing: Theme.pad
 
-    readonly property int listMaxH: 440     // the container list scrolls beyond this height
-    readonly property var groups: Docker.runningGroups
+    readonly property int listMinH: 120     // the container list never shrinks below this; it takes the height the screen leaves
 
     Binding { target: Docker; property: "panelOpen"; value: true }
     Component.onCompleted: Docker.refresh()
@@ -37,43 +36,51 @@ ColumnLayout {
         text: "No containers"
     }
 
-    Flickable {
-        id: flick
+    // the list takes the height the card has left (PopupHost caps the card at the screen) and scrolls (wheel, ScrollTrack bar)
+    Item {
         visible: Docker.containers.length > 0
         Layout.fillWidth: true
-        Layout.preferredHeight: visible ? Math.min(dp.listMaxH, content.implicitHeight) : 0
-        contentHeight: content.implicitHeight
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
+        Layout.fillHeight: true
+        Layout.minimumHeight: visible ? dp.listMinH : 0
+        Layout.preferredHeight: visible ? content.implicitHeight : 0
 
-        ColumnLayout {
-            id: content
-            width: flick.width
-            spacing: Theme.pad
+        Flickable {
+            id: flick
+            anchors.fill: parent
+            contentHeight: content.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
 
-            EmptyState { visible: Docker.running === 0; icon: Icons.container; text: "Nothing running" }
-            Repeater {
-                model: Docker.runningGroups
-                DockerGroup {
-                    required property var modelData
-                    title: dp.groupTitle(modelData, Docker.runningGroups)
-                    items: modelData.items
-                }
-            }
-            FoldSection {
-                visible: Docker.stopped > 0
-                title: "Stopped"
-                detail: String(Docker.stopped)
+            ColumnLayout {
+                id: content
+                width: flick.width - (track.visible ? track.implicitWidth : 0)   // the bar gets its own lane
+                spacing: Theme.pad
+
+                EmptyState { visible: Docker.running === 0; icon: Icons.container; text: "Nothing running" }
                 Repeater {
-                    model: Docker.stoppedGroups
+                    model: Docker.runningGroups
                     DockerGroup {
                         required property var modelData
-                        title: dp.groupTitle(modelData, Docker.stoppedGroups)
-                        items: modelData.items
+                        title: dp.groupTitle(modelData, Docker.runningGroups)
+                        ids: modelData.ids
+                    }
+                }
+                FoldSection {
+                    visible: Docker.stopped > 0
+                    title: "Stopped"
+                    detail: String(Docker.stopped)
+                    Repeater {
+                        model: Docker.stoppedGroups
+                        DockerGroup {
+                            required property var modelData
+                            title: dp.groupTitle(modelData, Docker.stoppedGroups)
+                            ids: modelData.ids
+                        }
                     }
                 }
             }
         }
+        ScrollTrack { id: track; target: flick; anchors { right: parent.right; top: parent.top; bottom: parent.bottom } }
     }
 
     Notice {

@@ -11,7 +11,10 @@ Uses the `docker` CLI (not the socket API), so the user's docker context and gro
                                 prints none, e.g. networks)
 A failure prints {ok: false, error, kind} and exits 1. kind = "missing" (docker not installed), "daemon" (daemon not
 reachable or no permission: Docker.qml hides the chip), "failed" (anything else: the caller keeps its last answer).
-Env (tests): QS_DOCKER_BIN = the docker binary to run instead of `docker` (a fake script).
+Before any docker call it asks systemd (`systemctl show docker.service`): an installed but stopped docker.service counts as
+"daemon" and docker is not called, because the call would start the daemon through docker.socket.
+Env (tests): QS_DOCKER_BIN = the docker binary to run instead of `docker` (a fake script); QS_DOCKER_SYSTEMCTL = the
+systemctl to ask (a fake, or a missing path to skip the check).
 """
 import json
 import os
@@ -52,9 +55,28 @@ def docker_bin():
     return path
 
 
-def run(args):
+def service_down():
+    """True when docker.service is installed but not running. Asking the daemon then would socket-activate it through
+    docker.socket, so we must not connect. Skipped with DOCKER_HOST set (remote / other daemon) or without systemd."""
+    if os.environ.get("DOCKER_HOST"):
+        return False
+    ctl = shutil.which(os.environ.get("QS_DOCKER_SYSTEMCTL") or "systemctl")
+    if not ctl:
+        return False
     try:
-        p = subprocess.run([docker_bin()] + args, capture_output=True, text=True, timeout=TIMEOUT)
+        p = subprocess.run([ctl, "show", "-p", "LoadState", "-p", "ActiveState", "docker.service"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    st = dict(line.split("=", 1) for line in p.stdout.splitlines() if "=" in line)
+    return st.get("LoadState") == "loaded" and st.get("ActiveState") in ("inactive", "failed", "deactivating")
+
+
+def run(args):
+    path = docker_bin()
+    if service_down():
+        raise Fail("docker daemon not running", "daemon")
+    try:
+        p = subprocess.run([path] + args, capture_output=True, text=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
         raise Fail("docker did not answer in time")
     except OSError as e:
@@ -128,6 +150,9 @@ def main(argv):
             raise Fail("usage: docker-ctl list | stop|start|restart ID | prune KIND")
     except Fail as e:
         print(json.dumps({"ok": False, "error": e.error, "kind": e.kind}))
+        return 1
+    except Exception as e:  # never leave the caller without a JSON answer
+        print(json.dumps({"ok": False, "error": "unexpected error: %s" % e, "kind": "failed"}))
         return 1
     print(json.dumps(out))
     return 0

@@ -14,7 +14,6 @@ ListRow {
     readonly property bool mine: SttModels.downloading === m.name
     readonly property var failure: SttModels.failures[m.name] || null
     readonly property bool partial: m.partialBytes > 0 && !mine
-    readonly property bool armed: confirm.running
     readonly property color czechColor: m.czech === "good" ? Theme.green : m.czech === "fair" ? Theme.yellow : Theme.red
     readonly property real shownProgress: mine ? SttModels.progress : m.size > 0 ? m.partialBytes / m.size : 0
 
@@ -28,18 +27,18 @@ ListRow {
         sub: SttModels.sizeText(row.m.size) + " on disk  ·  ~" + row.m.vramGb + " GB VRAM"
     }
 
-    Btn {
+    ConfirmBtn {
         visible: row.m.installed && !row.mine
         objectName: "btn-delete-" + row.m.name
         glyph: Icons.xmark
-        text: row.armed ? "Delete?" : ""
-        ink: row.armed ? Theme.red : Theme.fg
-        tip: row.armed ? "" : "Delete " + row.m.label
+        confirmText: "Delete?"
+        edge: false
+        armMs: 3000
+        tip: armed ? "" : "Delete " + row.m.label
         outerRadius: Theme.radiusItem; inset: Theme.gapRow
         implicitHeight: 26
-        onClicked: { if (row.armed) { confirm.stop(); SttModels.remove(row.m.name) } else confirm.restart() }
+        onConfirmed: SttModels.remove(row.m.name)
     }
-    Timer { id: confirm; interval: 3000 }
 
     // not installed / interrupted: download, resume
     Btn {

@@ -56,10 +56,15 @@ class DockerCtl(unittest.TestCase):
             f.write(FAKE)
         os.chmod(self.fake, os.stat(self.fake).st_mode | stat.S_IXUSR)
         os.environ["QS_DOCKER_BIN"] = self.fake
+        os.environ["QS_DOCKER_SYSTEMCTL"] = os.path.join(self.tmp.name, "no-systemctl")   # skips the systemd check
+        self.saved_host = os.environ.pop("DOCKER_HOST", None)
         self.mod = load()
 
     def tearDown(self):
         os.environ.pop("QS_DOCKER_BIN", None)
+        os.environ.pop("QS_DOCKER_SYSTEMCTL", None)
+        if self.saved_host is not None:
+            os.environ["DOCKER_HOST"] = self.saved_host
         self.tmp.cleanup()
 
     def put(self, name, text):
@@ -170,6 +175,41 @@ class DockerCtl(unittest.TestCase):
         os.environ["QS_DOCKER_BIN"] = os.path.join(self.tmp.name, "no-such-docker")
         code, out = self.run_main("list")
         self.assertEqual((code, out["ok"], out["kind"]), (1, False, "missing"))
+
+    def fake_systemctl(self, load, active):
+        path = os.path.join(self.tmp.name, "systemctl")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\necho LoadState=%s\necho ActiveState=%s\n" % (load, active))
+        os.chmod(path, 0o755)
+        os.environ["QS_DOCKER_SYSTEMCTL"] = path
+
+    def test_stopped_service_is_daemon_down_and_docker_is_not_called(self):
+        self.fake_systemctl("loaded", "inactive")
+        code, out = self.run_main("list")
+        self.assertEqual((code, out["ok"], out["kind"]), (1, False, "daemon"))
+        self.assertEqual(self.calls(), [])   # calling docker would socket-activate the daemon
+
+    def test_running_service_calls_docker(self):
+        self.fake_systemctl("loaded", "active")
+        self.put("stdout.txt", LIST)
+        code, out = self.run_main("list")
+        self.assertEqual((code, out["ok"]), (0, True))
+
+    def test_unknown_service_or_docker_host_skips_the_check(self):
+        self.put("stdout.txt", LIST)
+        self.fake_systemctl("not-found", "inactive")
+        self.assertTrue(self.run_main("list")[1]["ok"])
+        self.fake_systemctl("loaded", "inactive")
+        os.environ["DOCKER_HOST"] = "tcp://192.0.2.10:2375"
+        self.assertTrue(self.run_main("list")[1]["ok"])
+
+    def test_unexpected_exception_still_answers_json(self):
+        def boom():
+            raise RuntimeError("kaput")
+        self.mod.cmd_list = boom
+        code, out = self.run_main("list")
+        self.assertEqual((code, out["ok"], out["kind"]), (1, False, "failed"))
+        self.assertIn("kaput", out["error"])
 
     def test_usage(self):
         for args in ([], ["list", "x"], ["stop"], ["wat"]):
