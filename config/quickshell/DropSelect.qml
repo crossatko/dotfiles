@@ -36,6 +36,7 @@ ColumnLayout {
     }
     // Enter in the filter: pick the first option that still matches (indexes stay those of `options`)
     function pickFirstMatch() {
+        if (query === "") return            // Enter on an empty filter must not pick the first option silently
         const i = options.findIndex(o => matches(o))
         if (i < 0) return
         open = false
