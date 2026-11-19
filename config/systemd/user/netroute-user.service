@@ -1,0 +1,15 @@
+[Unit]
+Description=Per-app uplinks: publishes the rules and keeps the uplink holders running (netroute)
+# Docs: config/netroute/README.md in the dotfiles. Started by the shell when a rule exists (NetRoute.qml); the root
+# part (netroute.service, install.sh --system) moves the apps.
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/bin/netroute user-daemon
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

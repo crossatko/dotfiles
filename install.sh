@@ -1015,6 +1015,11 @@ stage_links() {
   link "$CONFIG_DIR/systemd/user/diacritics.service" "$HOME/.config/systemd/user/diacritics.service"
   link "$CONFIG_DIR/diacritics/prompt.txt" "$HOME/.local/share/diacritics/prompt.txt"
   link "$CONFIG_DIR/diacritics/prompt-html.txt" "$HOME/.local/share/diacritics/prompt-html.txt"
+  # Per-app uplinks (config/netroute): the CLI, the user daemon (started by the shell when a rule exists) and the
+  # holder template; the root part is in the system stage
+  link "$CONFIG_DIR/netroute/bin/netroute" "$HOME/.local/bin/netroute"
+  link "$CONFIG_DIR/systemd/user/netroute-user.service" "$HOME/.config/systemd/user/netroute-user.service"
+  link "$CONFIG_DIR/systemd/user/netroute-hold@.service" "$HOME/.config/systemd/user/netroute-hold@.service"
   # Launcher shim: applies the wallpaper theme to Brave's profile just before it starts
   link "$CONFIG_DIR/theme/bin/brave" "$HOME/.local/bin/brave"
   link "$CONFIG_DIR/launcher/jellyfin/bin/jellyfin-qs" "$HOME/.local/bin/jellyfin-qs"
@@ -1219,6 +1224,22 @@ stage_system() {
     echo "    (mullvad + tailscale not both installed: skipping mullvad-tailscale coexistence files)"
   fi
 
+  # Per-app uplinks (config/netroute/README.md): a root-owned copy of the program (root never runs repo files), its
+  # unit, the NetworkManager hook that wakes it, loose reverse-path filtering. Needs nft and NetworkManager.
+  local nr=0 nr_changed=0
+  if command -v nft >/dev/null 2>&1 && command -v nmcli >/dev/null 2>&1; then
+    sudo_install "$CONFIG_DIR/netroute/bin/netroute" /usr/local/lib/netroute/netroute 755 && nr_changed=1
+    sudo_install "$SYS_DIR/systemd/system/netroute.service" /etc/systemd/system/netroute.service && units_changed=1 && nr_changed=1
+    sudo_install "$SYS_DIR/NetworkManager/dispatcher.d/90-netroute" /etc/NetworkManager/dispatcher.d/90-netroute 755 || true
+    if sudo_install "$SYS_DIR/sysctl.d/90-netroute.conf" /etc/sysctl.d/90-netroute.conf; then
+      if [ "$DRY" = 1 ]; then echo "    [dry-run] sudo sysctl -p /etc/sysctl.d/90-netroute.conf"; else
+        sudo sysctl -q -p /etc/sysctl.d/90-netroute.conf; fi
+    fi
+    nr=1
+  else
+    echo "    (nft or NetworkManager missing: skipping netroute)"
+  fi
+
   if [ "$udev_changed" = 1 ]; then
     if [ "$DRY" = 1 ]; then echo "    [dry-run] sudo udevadm control --reload-rules && trigger"; else
       sudo udevadm control --reload-rules && sudo udevadm trigger
@@ -1240,6 +1261,11 @@ stage_system() {
     enable_unit "$u"
   done
   [ "$mt" = 1 ] && enable_unit mullvad-tailscale
+  if [ "$nr" = 1 ]; then
+    enable_unit netroute
+    # a running daemon keeps the old program: restart it after an update
+    if [ "$nr_changed" = 1 ] && [ "$DRY" != 1 ]; then sudo systemctl restart netroute; fi
+  fi
   if command -v keyd >/dev/null 2>&1; then
     enable_unit keyd
     if [ "$keyd_changed" = 1 ] && [ "$DRY" != 1 ]; then sudo keyd reload; fi

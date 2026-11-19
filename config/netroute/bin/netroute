@@ -1,0 +1,1041 @@
+#!/usr/bin/env python3
+"""netroute: per-app uplinks. Apps listed in the user's rules use one uplink (wired LAN, phone tether, Wi-Fi).
+
+How (details in ../README.md):
+  - Uplink ids are fixed slots (SLOTS). An interface gets its slot from sysfs: wireless -> wifi, a USB tether driver
+    (TETHER_DRIVERS) or a wwan device -> tether, any other physical Ethernet -> lan; the second of a kind is lan2 /
+    tether2 / wifi2. `/etc/netroute.conf` (`<ifname> <id>` per line) overrides that. The interface name of a tether
+    may change; its kind does not.
+  - Slot i: fwmark (i+1) << 24 under MARK_MASK, routing table TABLE_BASE + i (a copy of the main table's routes of
+    that interface), ip rules at PRIO_LOCAL (main without its default routes: LAN, Docker bridges) and PRIO_TABLE
+    (the slot's table). An empty table falls through to the main default route: a down uplink falls back.
+  - nftables `inet netroute`: sockets created in the cgroup of the user slice `netroute-<id>.slice` get the slot's
+    mark (output hook, `socket cgroupv2`), and marked packets are masqueraded (the source address was chosen before
+    the mark rerouted them).
+  - Apps go into the slice: the root daemon moves the matching processes (and their children) of every user that
+    published rules into `.../netroute-<id>.slice/netroute-hold@<id>.service/app-<name>` (a delegated sub-cgroup of a
+    user holder service; the user cannot move processes out of the root-owned session scope itself).
+
+Commands:
+  status            (user) JSON for the shell: uplinks with live state, rules, whether the root part runs
+  user-daemon       (user) keeps the holder services of the used uplinks running and publishes the rules to
+                    $XDG_RUNTIME_DIR/netroute/rules.json for the root daemon
+  root-daemon       (root) routing tables, ip rules, nftables, process moves; polls every POLL_S, SIGUSR1 = now
+  root-down         (root) removes the nftables table, the ip rules and the tables' routes
+  render-nft        prints the nftables ruleset for the slices that exist now (debug, tests)
+
+Test hooks (env): NETROUTE_IP, NETROUTE_NFT, NETROUTE_NMCLI, NETROUTE_SYSTEMCTL (programs), NETROUTE_SYSFS_NET
+(/sys/class/net), NETROUTE_CGROUP_ROOT (/sys/fs/cgroup), NETROUTE_PROC (/proc), NETROUTE_RUN_USER (/run/user),
+NETROUTE_STATE_DIR (/run/netroute), NETROUTE_CONF (/etc/netroute.conf), NETROUTE_RULES_FILE (the user's rules,
+default $QS_NETROUTE_FILE or ${XDG_STATE_HOME:-~/.local/state}/quickshell/netroute.json), NETROUTE_POLL_S,
+NETROUTE_IF_INET6 (/proc/net/if_inet6), NETROUTE_IPV6_DISABLE (/proc/sys/net/ipv6/conf/all/disable_ipv6).
+
+While a Mullvad tunnel interface exists (any interface name containing "mullvad") the daemon removes its ip rules and
+the nftables table: Mullvad's rules and firewall decide the route, and apps follow the VPN.
+"""
+
+import signal
+import sys
+
+if len(sys.argv) > 1 and sys.argv[1] == "root-daemon":
+    # A dispatcher wake-up (SIGUSR1) while Python still starts must not kill the daemon (default action: terminate).
+    # root_daemon() installs the real handler; its first tick runs anyway.
+    signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+
+import ipaddress  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import stat  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
+
+SLOTS = ("lan", "tether", "wifi", "lan2", "tether2", "wifi2")
+KINDS = ("lan", "tether", "wifi")
+# Bits 24-27. Outside Tailscale's 0xff0000; slot marks 1..6 never equal Mullvad's 0x6d6f6c65 & MARK_MASK (0x0d).
+MARK_MASK = 0x0F000000
+TABLE_BASE = 1001
+# After Tailscale's rules (5210-5270, `5270: lookup 52`): tailnet addresses keep going through tailscale0.
+PRIO_LOCAL = 5300
+PRIO_TABLE = 5310
+TETHER_DRIVERS = {"rndis_host", "cdc_ether", "cdc_ncm", "ipheth", "cdc_mbim", "qmi_wwan"}
+NFT_TABLE = "netroute"
+TAILSCALE_TABLE = 52    # Tailscale's routing table (rule 5270)
+READY_FILE = "ready"   # in the state dir: the daemon runs and handles SIGUSR1 (the NM dispatcher checks it)
+CG_LEVEL = 5            # user.slice / user-UID.slice / user@UID.service / netroute.slice / netroute-ID.slice
+APP_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
+# Never a rule: these are ancestors of (nearly) every app, so a rule would pull the whole session onto one uplink.
+DENY_APPS = {"systemd", "Hyprland", "hyprland", "start-hyprland", "Xwayland", "quickshell", "qs", "uwsm",
+             "dbus-broker", "dbus-broker-launch", "dbus-daemon", "login", "sudo", "su", "sh", "bash", "zsh", "fish"}
+# The session's spine: these and all their ancestors are never moved (session_critical); shells are only refused as
+# rule names, so a terminal's own rule still works.
+SPINE_APPS = {"systemd", "Hyprland", "hyprland", "start-hyprland", "Xwayland", "quickshell", "qs", "uwsm",
+              "dbus-broker", "dbus-broker-launch", "dbus-daemon"}
+# A process is only moved out of these cgroups (never out of a user service: systemd would lose its main process).
+MOVABLE_FROM = re.compile(r"/(session-[0-9]+|app-[^/]+)\.scope$")
+RULES_MAX = 65536
+POLL_S = float(os.environ.get("NETROUTE_POLL_S", "2"))
+
+
+def env(name, default):
+    return os.environ.get(name) or default
+
+
+def prog(name):
+    return env("NETROUTE_" + name.upper(), name)
+
+
+def log(*a):
+    print("netroute:", *a, file=sys.stderr, flush=True)
+
+
+# ------------------------------------------------------------------ slots
+def slot_index(id_):
+    return SLOTS.index(id_)
+
+
+def mark_of(id_):
+    return (slot_index(id_) + 1) << 24
+
+
+def table_of(id_):
+    return TABLE_BASE + slot_index(id_)
+
+
+# ------------------------------------------------------------------ rules
+def parse_rules(obj):
+    """{"rules": {app: id}} -> {app: id}; drops bad names and unknown ids."""
+    out = {}
+    rules = obj.get("rules") if isinstance(obj, dict) else None
+    if not isinstance(rules, dict):
+        return out
+    for app, id_ in rules.items():
+        if isinstance(app, str) and APP_RE.match(app) and app not in (".", "..") and app not in DENY_APPS \
+                and id_ in SLOTS:
+            out[app] = id_
+    return out
+
+
+def read_json(path, owner=None):
+    """A small regular JSON file, or None. `owner` = the uid that must own it (root reading a user's file): no
+    symlinks, FIFOs or devices, at most RULES_MAX bytes, any parse failure (deep nesting too) is None."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > RULES_MAX or (owner is not None and st.st_uid != owner):
+            return None
+        data = os.read(fd, RULES_MAX + 1)
+        if len(data) > RULES_MAX:
+            return None
+        return json.loads(data.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def user_rules_file():
+    p = os.environ.get("NETROUTE_RULES_FILE") or os.environ.get("QS_NETROUTE_FILE")
+    if p:
+        return p
+    state = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(state, "quickshell", "netroute.json")
+
+
+# ------------------------------------------------------------------ uplinks
+def read_conf(text):
+    """`<ifname> <id>` per line (# comments) -> {ifname: id}."""
+    out = {}
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].split()
+        if len(line) == 2 and line[1] in SLOTS:
+            out[line[0]] = line[1]
+    return out
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def classify(ifname, sysfs):
+    """sysfs dir of one interface -> lan | tether | wifi | None (virtual, loopback, not Ethernet-like)."""
+    d = os.path.join(sysfs, ifname)
+    if _read(os.path.join(d, "type")) != "1":         # ARPHRD_ETHER (Wi-Fi too)
+        return None
+    if not os.path.exists(os.path.join(d, "device")):  # veth, bridge, docker0, tun, dummy
+        return None
+    if os.path.isdir(os.path.join(d, "wireless")) or os.path.exists(os.path.join(d, "phy80211")):
+        return "wifi"
+    uevent = _read(os.path.join(d, "uevent")) or ""
+    if "DEVTYPE=wwan" in uevent.split("\n"):
+        return "tether"
+    try:
+        driver = os.path.basename(os.readlink(os.path.join(d, "device", "driver")))
+    except OSError:
+        driver = ""
+    return "tether" if driver in TETHER_DRIVERS else "lan"
+
+
+def assign_ids(kinds, overrides):
+    """{ifname: kind} + {ifname: id} -> {ifname: id}. Overrides first, then per kind in name order: kind, kind2."""
+    out = {}
+    taken = set()
+    for name in sorted(overrides):
+        if overrides[name] not in taken:
+            out[name] = overrides[name]
+            taken.add(overrides[name])
+    for kind in KINDS:
+        for name in sorted(n for n, k in kinds.items() if k == kind and n not in out):
+            for id_ in (kind, kind + "2"):
+                if id_ not in taken:
+                    out[name] = id_
+                    taken.add(id_)
+                    break
+    return out
+
+
+def detect_uplinks():
+    """{ifname: id} for the interfaces present now (+ configured ones that exist)."""
+    sysfs = env("NETROUTE_SYSFS_NET", "/sys/class/net")
+    try:
+        names = os.listdir(sysfs)
+    except OSError:
+        names = []
+    kinds = {}
+    for n in names:
+        k = classify(n, sysfs)
+        if k:
+            kinds[n] = k
+    conf = read_conf(_read(env("NETROUTE_CONF", "/etc/netroute.conf")) or "")
+    present = {n: i for n, i in conf.items() if n in names}
+    return assign_ids(kinds, present)
+
+
+def run(argv, input_=None, check=False):
+    try:
+        p = subprocess.run(argv, input=input_, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        if check:
+            raise
+        return 127, "", str(e)
+    if check and p.returncode != 0:
+        raise RuntimeError("%s: %s" % (" ".join(argv), p.stderr.strip()))
+    return p.returncode, p.stdout, p.stderr
+
+
+def ip_json(*args):
+    rc, out, _ = run([prog("ip"), "-j", *args])
+    if rc != 0:
+        return []
+    try:
+        return json.loads(out or "[]")
+    except ValueError:
+        return []
+
+
+# ------------------------------------------------------------------ routing tables
+def table_routes(main_routes, ifname):
+    """Routes of `ifname` in the main table -> `ip route replace` argument lists (link routes first)."""
+    out = []
+    for r in main_routes:
+        if r.get("dev") != ifname or r.get("type", "unicast") != "unicast":
+            continue
+        dst = r.get("dst")
+        if not dst:
+            continue
+        a = [dst]
+        if r.get("gateway"):
+            a += ["via", r["gateway"]]
+        a += ["dev", ifname]
+        if r.get("prefsrc"):
+            a += ["src", r["prefsrc"]]
+        if r.get("metric") is not None:
+            a += ["metric", str(r["metric"])]
+        if "onlink" in (r.get("flags") or []):
+            a.append("onlink")
+        out.append(a)
+    out.sort(key=lambda a: "via" in a)
+    return out
+
+
+UNREACHABLE_V6 = ["unreachable", "default", "metric", "4096"]
+
+
+def desired_tables(uplinks, main4, main6):
+    """{table: {"4": [...], "6": [...]}} for every slot (empty lists = the slot falls through).
+
+    An uplink that has IPv4 routes but no IPv6 default route gets `unreachable default` in its v6 table: the lookup
+    ends there instead of falling through to the main table, so IPv6 does not leave over another uplink and the app
+    falls back to IPv4 over the chosen uplink (Happy Eyeballs). A down uplink keeps both tables empty."""
+    by_id = {i: n for n, i in uplinks.items()}
+    out = {}
+    for id_ in SLOTS:
+        n = by_id.get(id_)
+        r4 = table_routes(main4, n) if n else []
+        r6 = table_routes(main6, n) if n else []
+        if r4 and not any(a[0] == "default" for a in r6):
+            r6.append(list(UNREACHABLE_V6))
+        out[table_of(id_)] = {"4": r4, "6": r6}
+    return out
+
+
+def route_sig_args(a):
+    """`ip route replace` arguments (table_cmds input) -> (type, dst, gateway, dev, metric); metric None = not given."""
+    typ = "unicast"
+    if a[0] == "unreachable":
+        typ, a = "unreachable", a[1:]
+    kv = {a[i]: a[i + 1] for i in range(1, len(a) - 1) if a[i] in ("via", "dev", "metric")}
+    # the kernel reports `unreachable` routes with dev lo (we give none): only unicast routes compare the device
+    return (typ, a[0], kv.get("via"), kv.get("dev") if typ == "unicast" else None, kv.get("metric"))
+
+
+def route_sig_json(r):
+    """One `ip -j route show table N` entry -> the same tuple."""
+    m = r.get("metric")
+    typ = r.get("type", "unicast")
+    return (typ, r.get("dst"), r.get("gateway"), r.get("dev") if typ == "unicast" else None,
+            None if m is None else str(m))
+
+
+def tables_match(kernel, routes):
+    """Does the kernel table hold exactly the wanted routes? (metric compared only where the wanted route names one)"""
+    have = sorted(route_sig_json(r) for r in kernel)
+    want = sorted(route_sig_args(a) for a in routes)
+    if len(have) != len(want):
+        return False
+    for h, w in zip(have, want):
+        if h[:4] != w[:4] or (w[4] is not None and h[4] != w[4]):
+            return False
+    return True
+
+
+def ipv6_enabled():
+    """False when the kernel has no IPv6 or it is disabled for all interfaces (then `ip -6` only fails)."""
+    if not os.path.exists(env("NETROUTE_IF_INET6", "/proc/net/if_inet6")):
+        return False
+    return _read(env("NETROUTE_IPV6_DISABLE", "/proc/sys/net/ipv6/conf/all/disable_ipv6")) != "1"
+
+
+def families():
+    return ("4", "6") if ipv6_enabled() else ("4",)
+
+
+def vpn_active():
+    """A Mullvad tunnel interface exists (`wg0-mullvad`, `wg-mullvad`, ...; the daemon removes it on disconnect).
+    Mullvad's own rules and firewall then decide the route: ours would send traffic outside the tunnel, which its
+    firewall rejects."""
+    try:
+        return any("mullvad" in n for n in os.listdir(env("NETROUTE_SYSFS_NET", "/sys/class/net")))
+    except OSError:
+        return False
+
+
+def table_cmds(table, fam, routes):
+    cmds = [["-" + fam, "route", "flush", "table", str(table)]]
+    for r in routes:
+        cmds.append(["-" + fam, "route", "replace", *r, "table", str(table)])
+    return cmds
+
+
+def rule_cmds(existing, fam):
+    """`ip rule add` argument lists for the rules missing from `existing` (ip -j rule output)."""
+    have = set()
+    for r in existing:
+        if r.get("priority") in (PRIO_LOCAL, PRIO_TABLE) and r.get("fwmark") and r.get("fwmask"):
+            have.add((r["priority"], int(r["fwmark"], 16), r.get("table")))
+    cmds = []
+    for id_ in SLOTS:
+        m = mark_of(id_)
+        fw = "0x%x/0x%x" % (m, MARK_MASK)
+        if (PRIO_LOCAL, m, "main") not in have:
+            cmds.append(["-" + fam, "rule", "add", "priority", str(PRIO_LOCAL), "fwmark", fw, "lookup", "main",
+                         "suppress_prefixlength", "0"])
+        if (PRIO_TABLE, m, str(table_of(id_))) not in have:
+            cmds.append(["-" + fam, "rule", "add", "priority", str(PRIO_TABLE), "fwmark", fw, "lookup",
+                         str(table_of(id_))])
+    return cmds
+
+
+def rule_del_cmds(existing, fam):
+    cmds = []
+    for r in existing:
+        if r.get("priority") in (PRIO_LOCAL, PRIO_TABLE) and r.get("fwmask") == "0x%x" % MARK_MASK:
+            cmds.append(["-" + fam, "rule", "del", "priority", str(r["priority"]), "fwmark",
+                         "%s/%s" % (r["fwmark"], r["fwmask"])])
+    return cmds
+
+
+# ------------------------------------------------------------------ cgroups + nftables
+def user_base(uid):
+    return "user.slice/user-%d.slice/user@%d.service" % (uid, uid)
+
+
+def slice_rel(uid, id_):
+    return "%s/netroute.slice/netroute-%s.slice" % (user_base(uid), id_)
+
+
+def holder_rel(uid, id_):
+    return "%s/netroute-hold@%s.service" % (slice_rel(uid, id_), id_)
+
+
+def leaf_rel(uid, id_, app):
+    return "%s/app-%s" % (holder_rel(uid, id_), app)
+
+
+LEAF_RE = re.compile(r"^/?user\.slice/user-(\d+)\.slice/user@\1\.service/netroute\.slice/netroute-([a-z0-9]+)\.slice/"
+                     r"netroute-hold@\2\.service/app-([A-Za-z0-9._+-]+)$")
+
+
+def parse_leaf(cgroup):
+    """A process cgroup -> (uid, id, app) when it is an app leaf of ours, else None."""
+    m = LEAF_RE.match(cgroup)
+    if not m or m.group(2) not in SLOTS:
+        return None
+    return int(m.group(1)), m.group(2), m.group(3)
+
+
+def find_slices(cgroot):
+    """[(id, rel path, inode)] of every user's netroute slices that exist now."""
+    out = []
+    base = os.path.join(cgroot, "user.slice")
+    try:
+        users = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for u in users:
+        m = re.match(r"^user-(\d+)\.slice$", u)
+        if not m:
+            continue
+        uid = int(m.group(1))
+        for id_ in SLOTS:
+            rel = slice_rel(uid, id_)
+            try:
+                st = os.stat(os.path.join(cgroot, rel))
+            except OSError:
+                continue
+            out.append((id_, rel, st.st_ino))
+    return out
+
+
+def v6_direct_prefixes(main6, tailscale6):
+    """IPv6 prefixes (as text) that our slot rules do not send into a slot table: the specific routes of main (rule
+    5300, suppress_prefixlength 0) and Tailscale's table 52 (rule 5270). Validated: they go into an nft ruleset."""
+    out = set()
+    for r in list(main6) + list(tailscale6):
+        dst = r.get("dst")
+        if not dst or dst == "default" or r.get("type", "unicast") != "unicast":
+            continue
+        try:
+            net = ipaddress.ip_network(dst, strict=False)
+        except ValueError:
+            continue
+        if net.version == 6 and net.prefixlen > 0:
+            out.add(str(net))
+    return sorted(out)
+
+
+def render_nft(slices, v6_block=(), v6_direct=()):
+    """The ruleset text. `v6_block`: slot ids whose IPv6 table ends in `unreachable default`. A routed app's IPv6 to a
+    global address (2000::/3) outside `v6_direct` fails at once there (icmpv6 no-route): the packet is only dropped
+    after connect() chose its route unmarked, so TCP would hang for minutes; the app falls back to IPv4. The filter
+    hook (-200) runs before the mangle reroute. (`fib daddr type` / `oif missing` cannot tell: nft reports such a
+    route as unicast, and `oif` is not available in the output hook.)"""
+    marks = ", ".join("0x%08x" % mark_of(i) for i in SLOTS)
+    lines = [
+        "table inet %s" % NFT_TABLE,
+        "delete table inet %s" % NFT_TABLE,
+        "table inet %s {" % NFT_TABLE,
+        "\tset v6_direct {",
+        "\t\ttype ipv6_addr; flags interval; auto-merge;",
+    ]
+    if v6_direct:
+        lines.append("\t\telements = { %s }" % ", ".join(v6_direct))
+    lines += [
+        "\t}",
+        "\tchain v6reject {",
+        "\t\ttype filter hook output priority -200; policy accept;",
+    ]
+    for id_, rel, _ in slices:
+        if id_ in v6_block:
+            lines.append('\t\tsocket cgroupv2 level %d "%s" meta nfproto ipv6 ip6 daddr 2000::/3 '
+                         "ip6 daddr != @v6_direct counter reject with icmpv6 no-route" % (CG_LEVEL, rel))
+    lines += [
+        "\t}",
+        "\tchain output {",
+        "\t\ttype route hook output priority mangle; policy accept;",
+    ]
+    keep = 0xFFFFFFFF ^ MARK_MASK
+    for id_, rel, _ in slices:
+        m = mark_of(id_)
+        # the connection keeps the mark too (ct mark), only our bits of either mark change
+        lines.append('\t\tsocket cgroupv2 level %d "%s" meta mark set meta mark & 0x%08x | 0x%08x '
+                     "ct mark set ct mark & 0x%08x | 0x%08x counter" % (CG_LEVEL, rel, keep, m, keep, m))
+    lines += [
+        "\t}",
+        # Replies get the connection's mark back before routing: with net.ipv4.conf.all.src_valid_mark = 1 the
+        # reverse-path check then looks the source up in the uplink's table and passes, strict rp_filter (ufw) too.
+        "\tchain prerouting {",
+        "\t\ttype filter hook prerouting priority mangle; policy accept;",
+    ]
+    for id_ in SLOTS:
+        m = mark_of(id_)
+        lines.append("\t\tct mark & 0x%08x == 0x%08x meta mark set meta mark & 0x%08x | 0x%08x"
+                     % (MARK_MASK, m, keep, m))
+    lines += [
+        "\t}",
+        "\tchain postrouting {",
+        "\t\ttype nat hook postrouting priority srcnat; policy accept;",
+        '\t\tmeta mark & 0x%08x { %s } oifname != "lo" counter masquerade' % (MARK_MASK, marks),
+        "\t}",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+# ------------------------------------------------------------------ processes
+def read_proc(proc, pid):
+    """-> {ppid, uid, names, cgroup, start} or None (gone / kernel thread). uid = the uid when real, effective, saved
+    and filesystem uid are equal (/proc/PID of a non-dumpable process belongs to root, so not its owner), else -1: a
+    setuid program the user started is never the user's to move."""
+    d = os.path.join(proc, pid)
+    status = _read(os.path.join(d, "status"))
+    cg = _read(os.path.join(d, "cgroup"))
+    if status is None or cg is None:
+        return None
+    ppid = uid = None
+    comm = ""
+    for line in status.split("\n"):
+        if line.startswith("PPid:"):
+            ppid = int(line.split()[1])
+        elif line.startswith("Uid:"):
+            ids = set(line.split()[1:5])
+            uid = int(line.split()[1]) if len(ids) == 1 else -1
+        elif line.startswith("Name:"):
+            comm = line.split(None, 1)[1] if len(line.split(None, 1)) > 1 else ""
+    cgroup = ""
+    for line in cg.split("\n"):
+        if line.startswith("0::"):
+            cgroup = line[3:]
+    names = {comm} if comm else set()
+    try:
+        exe = os.readlink(os.path.join(d, "exe"))
+        names.add(os.path.basename(exe.removesuffix(" (deleted)")))
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(d, "cmdline"), "rb") as f:
+            argv0 = f.read(4096).split(b"\0", 1)[0].decode("utf-8", "replace")
+        if argv0:
+            names.add(os.path.basename(argv0.split(" ", 1)[0]))
+    except OSError:
+        pass
+    if ppid is None or uid is None or not cgroup:
+        return None
+    return {"ppid": ppid, "uid": uid, "names": names, "cgroup": cgroup, "start": start_time(proc, pid)}
+
+
+def start_time(proc, pid):
+    """Field 22 of /proc/PID/stat (start time in ticks): with the pid it names one process, a reused pid differs."""
+    s = _read(os.path.join(proc, str(pid), "stat")) or ""
+    rest = s[s.rfind(")") + 2:].split()
+    return rest[19] if len(rest) > 19 else ""
+
+
+def scan(proc):
+    out = {}
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return out
+    for p in pids:
+        info = read_proc(proc, p)
+        if info:
+            out[int(p)] = info
+    return out
+
+
+def session_critical(procs):
+    """Pids of the session's spine: every process named in SPINE_APPS and all its ancestors (the scripts that start
+    Hyprland included, whatever their names). Never moved, and the ancestor walk stops there."""
+    out = set()
+    for pid, p in procs.items():
+        if p["names"] & SPINE_APPS:
+            n = 0
+            while pid > 1 and pid not in out and n < 64:
+                out.add(pid)
+                pid = procs[pid]["ppid"] if pid in procs else 0
+                n += 1
+    return out
+
+
+def matched_app(procs, pid, rules, uid, critical=frozenset()):
+    """The rule key matching this process or its nearest ancestor of the same user, else None."""
+    seen = 0
+    while pid > 1 and seen < 64:
+        p = procs.get(pid)
+        if not p or p["uid"] != uid or pid in critical:
+            return None
+        for name in sorted(p["names"]):
+            if name in rules:
+                return name
+        pid = p["ppid"]
+        seen += 1
+    return None
+
+
+def plan_moves(procs, rules_by_uid, homes, app_homes):
+    """-> [(pid, target rel cgroup, kind)]; kind in / switch / back. Pure: the caller checks existence.
+
+    A process of a user with rules, in that user's own tree (not init.scope, not our holders), whose own name or an
+    ancestor's matches a rule -> its app leaf. A process already in an app leaf whose rule now names another uplink ->
+    that uplink's leaf; whose rule is gone -> back where it came from (its own, an ancestor's or the app's first home).
+    A process in a leaf is otherwise left alone, whatever it is (children inherit the app's uplink).
+    """
+    moves = []
+    critical = session_critical(procs)
+    for pid in sorted(procs):
+        p = procs[pid]
+        cg = p["cgroup"].lstrip("/")
+        leaf = parse_leaf(cg)
+        if leaf:
+            uid, id_, app = leaf
+            want = rules_by_uid.get(uid, {}).get(app)
+            if want == id_:
+                continue
+            if want:
+                moves.append((pid, leaf_rel(uid, want, app), "switch"))
+                continue
+            home = homes.get(pid)
+            q, n = p["ppid"], 0
+            while not home and q > 1 and n < 64:
+                home = homes.get(q)
+                q = procs[q]["ppid"] if q in procs else 0
+                n += 1
+            home = home or app_homes.get((uid, app))
+            if home:
+                moves.append((pid, home, "back"))
+            continue
+        uid = p["uid"]
+        rules = rules_by_uid.get(uid)
+        if not rules:
+            continue
+        if not cg.startswith("user.slice/user-%d.slice/" % uid) or not MOVABLE_FROM.search(cg) or pid in critical:
+            continue
+        app = matched_app(procs, pid, rules, uid, critical)
+        if app:
+            moves.append((pid, leaf_rel(uid, rules[app], app), "in"))
+    return moves
+
+
+def published_rules(run_user):
+    """{uid: {app: id}} from /run/user/UID/netroute/rules.json, only files owned by that uid."""
+    out = {}
+    try:
+        dirs = os.listdir(run_user)
+    except OSError:
+        return out
+    for d in dirs:
+        if not d.isdigit():
+            continue
+        rules = parse_rules(read_json(os.path.join(run_user, d, "netroute", "rules.json"), owner=int(d)))
+        if rules:
+            out[int(d)] = rules
+    return out
+
+
+# ------------------------------------------------------------------ root daemon
+class Root:
+    def __init__(self):
+        self.cgroot = env("NETROUTE_CGROUP_ROOT", "/sys/fs/cgroup")
+        self.proc = env("NETROUTE_PROC", "/proc")
+        self.run_user = env("NETROUTE_RUN_USER", "/run/user")
+        self.state_dir = env("NETROUTE_STATE_DIR", "/run/netroute")
+        self.applied_tables = {}
+        self.nft_sig = None
+        self.nft_key = None
+        self.v6_block = ()      # slot ids whose IPv6 table is `unreachable default`
+        self.v6_direct = ()     # IPv6 prefixes that bypass the slot tables (main's specific routes, table 52)
+        self.vpn = False
+        self.homes = {}        # pid -> rel cgroup it came from
+        self.app_homes = {}     # (uid, app) -> first home seen
+        self.failed = set()     # (pid, target) already logged
+        self.uplinks = {}
+        self.moved = {}
+
+    def ip(self, args):
+        rc, _, err = run([prog("ip"), *args])
+        # already there / already gone / empty table / IPv6 not available
+        quiet = ("File exists", "No such process", "does not exist", "not supported")
+        if rc != 0 and not any(q in err for q in quiet):
+            log("ip", " ".join(args), "->", err.strip())
+
+    def sync_rules(self):
+        """Our slot rules exist, except while a Mullvad tunnel is up (then the VPN decides: rules removed)."""
+        self.vpn = vpn_active()
+        for fam in families():
+            existing = ip_json("-" + fam, "rule", "show")
+            for c in (rule_del_cmds(existing, fam) if self.vpn else rule_cmds(existing, fam)):
+                self.ip(c)
+
+    def sync_tables(self, force=False):
+        """The tables hold the uplinks' routes. Compared with the kernel, not with what we applied: the kernel drops
+        a device's routes from every table when it loses its last address (link flap, same lease after reconnect)."""
+        self.uplinks = detect_uplinks()
+        fams = families()
+        main6 = ip_json("-6", "route", "show", "table", "main") if "6" in fams else []
+        want = desired_tables(self.uplinks, ip_json("-4", "route", "show", "table", "main"), main6)
+        self.v6_block = tuple(i for i in SLOTS if UNREACHABLE_V6 in want[table_of(i)]["6"]) if "6" in fams else ()
+        self.v6_direct = tuple(v6_direct_prefixes(
+            main6, ip_json("-6", "route", "show", "table", str(TAILSCALE_TABLE)) if self.v6_block else []))
+        for table, per_fam in want.items():
+            for fam, routes in per_fam.items():
+                if fam not in fams:
+                    continue
+                key = (table, fam)
+                if not force and tables_match(ip_json("-" + fam, "route", "show", "table", str(table)), routes):
+                    self.applied_tables[key] = routes
+                    continue
+                for c in table_cmds(table, fam, routes):
+                    self.ip(c)
+                self.applied_tables[key] = routes
+
+    def nft_present(self):
+        return run([prog("nft"), "list", "table", "inet", NFT_TABLE])[0] == 0
+
+    def sync_nft(self, force=False):
+        if self.vpn:
+            # our ct mark bits would change the connection mark Mullvad's firewall matches: no table while it is up
+            if self.nft_sig is not None or force or self.nft_present():
+                run([prog("nft"), "delete", "table", "inet", NFT_TABLE])
+            self.nft_sig = self.nft_key = None
+            return
+        slices = find_slices(self.cgroot)
+        sig = tuple(slices)
+        key = (sig, self.v6_block, self.v6_direct)
+        # reload when the slices or the IPv6 reject inputs changed, or when the table is gone (ruleset flushed)
+        if not force and key == self.nft_key and self.nft_present():
+            return
+        rc, _, err = run([prog("nft"), "-f", "-"], input_=render_nft(slices, self.v6_block, self.v6_direct))
+        if rc != 0:
+            log("nft load failed:", err.strip())
+            self.nft_sig = self.nft_key = None
+            return
+        self.nft_sig, self.nft_key = sig, key
+
+    def load_homes(self):
+        """homes.json in the state dir: where each moved process came from, kept over a daemon restart."""
+        d = read_json(os.path.join(self.state_dir, "homes.json"), owner=os.getuid()) or {}
+        for k, v in (d.get("homes") or {}).items():
+            if isinstance(v, list) and len(v) == 2 and k.isdigit():
+                self.homes[int(k)] = (str(v[0]), str(v[1]))
+        for k, v in (d.get("app_homes") or {}).items():
+            uid, _, app = k.partition("/")
+            if uid.isdigit() and isinstance(v, str):
+                self.app_homes[(int(uid), app)] = v
+
+    def save_homes(self):
+        d = {"homes": {str(p): list(v) for p, v in self.homes.items()},
+             "app_homes": {"%d/%s" % k: v for k, v in self.app_homes.items()}}
+        os.makedirs(self.state_dir, exist_ok=True)
+        tmp = os.path.join(self.state_dir, ".homes.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(tmp, os.path.join(self.state_dir, "homes.json"))
+
+    def fallback_home(self, uid):
+        """A live session scope of that user: where a process goes back to when its own home is gone (an app scope
+        systemd removed once it was empty). Never a slice: a cgroup with controllers on refuses processes."""
+        base = os.path.join(self.cgroot, "user.slice", "user-%d.slice" % uid)
+        try:
+            scopes = sorted(k for k in os.listdir(base) if re.match(r"^session-[0-9]+\.scope$", k))
+        except OSError:
+            return None
+        for s in scopes:
+            if _read(os.path.join(base, s, "cgroup.procs")):
+                return "user.slice/user-%d.slice/%s" % (uid, s)
+        return None
+
+    def move_procs(self):
+        rules = published_rules(self.run_user)
+        procs = scan(self.proc)
+        before = (dict(self.homes), dict(self.app_homes))
+        for pid in [p for p, v in self.homes.items() if p not in procs or procs[p]["start"] != v[0]]:
+            del self.homes[pid]
+        self.failed = {f for f in self.failed if f[0] in procs}
+        self.moved = {}
+        homes = {p: v[1] for p, v in self.homes.items()}
+        for pid, target, kind in plan_moves(procs, rules, homes, self.app_homes):
+            if kind == "back" and not os.path.isdir(os.path.join(self.cgroot, target)):
+                target = self.fallback_home(parse_leaf(procs[pid]["cgroup"].lstrip("/"))[0]) or target
+            dest = os.path.join(self.cgroot, target)
+            leaf = parse_leaf(target)
+            if leaf:
+                holder = os.path.dirname(dest)
+                if not os.path.isdir(holder):
+                    continue                      # the user daemon has not started this uplink's holder yet
+                if not os.path.isdir(dest):
+                    try:
+                        os.mkdir(dest)
+                        for f in ("", "cgroup.procs", "cgroup.threads", "cgroup.subtree_control"):
+                            os.chown(os.path.join(dest, f), leaf[0], -1)
+                    except OSError as e:
+                        log("mkdir", dest, e)
+                        continue
+            elif not os.path.isdir(dest):
+                continue
+            # the pid may have exited and been reused since the scan: same start time and owner, or no move
+            now = read_proc(self.proc, str(pid))
+            if not now or now["start"] != procs[pid]["start"] or now["uid"] != procs[pid]["uid"]:
+                continue
+            try:
+                with open(os.path.join(dest, "cgroup.procs"), "w") as f:
+                    f.write(str(pid))
+            except OSError as e:
+                if (pid, target) not in self.failed:
+                    self.failed.add((pid, target))
+                    log("move", pid, "->", target, e)
+                continue
+            src = procs[pid]["cgroup"]
+            # The pid can still change under us between the check and the write (reuse, or an exec of a setuid
+            # program): look again, and put the process back where it was when it is not the one we planned to move.
+            after = read_proc(self.proc, str(pid))
+            if after and (after["start"] != procs[pid]["start"] or after["uid"] != procs[pid]["uid"]):
+                try:
+                    with open(os.path.join(self.cgroot, src.lstrip("/"), "cgroup.procs"), "w") as f:
+                        f.write(str(pid))
+                except OSError as e:
+                    log("move back", pid, "->", src, e)
+                continue
+            procs[pid]["cgroup"] = "/" + target       # the counts below see the move
+            if kind == "in":
+                src = src.lstrip("/")
+                self.homes[pid] = (procs[pid]["start"], src)
+                self.app_homes.setdefault((procs[pid]["uid"], leaf[2]), src)
+            elif kind == "back":
+                self.homes.pop(pid, None)
+        for pid, p in scan_leaves(procs).items():
+            key = "%d/%s/%s" % p
+            self.moved[key] = self.moved.get(key, 0) + 1
+        self.prune_leaves(rules)
+        if (self.homes, self.app_homes) != before:
+            self.save_homes()
+
+    def sync_sysctl(self):
+        """src_valid_mark = 1: the reverse-path check of a reply uses its restored mark (see render_nft). Re-set
+        every tick: a firewall reload (ufw) may write its own sysctl file."""
+        path = env("NETROUTE_SYSCTL", "/proc/sys/net/ipv4/conf/all/src_valid_mark")
+        if _read(path) != "1":
+            with open(path, "w") as f:
+                f.write("1")
+
+    def prune_leaves(self, rules):
+        """Remove empty app leaves whose rule is gone or points elsewhere."""
+        for id_, rel, _ in find_slices(self.cgroot):
+            uid = int(rel.split("/")[1][5:-6])
+            holder = os.path.join(self.cgroot, rel, "netroute-hold@%s.service" % id_)
+            try:
+                kids = os.listdir(holder)
+            except OSError:
+                continue
+            for k in kids:
+                if not k.startswith("app-"):
+                    continue
+                if rules.get(uid, {}).get(k[4:]) == id_:
+                    continue
+                if not _read(os.path.join(holder, k, "cgroup.procs")):
+                    try:
+                        os.rmdir(os.path.join(holder, k))
+                    except OSError:
+                        pass
+
+    def write_state(self):
+        by_id = {i: n for n, i in self.uplinks.items()}
+        st = {
+            "time": int(time.time()),
+            "uplinks": [{"id": i, "iface": by_id.get(i, ""), "table": table_of(i), "mark": "0x%08x" % mark_of(i),
+                         "routes4": len(self.applied_tables.get((table_of(i), "4"), [])),
+                         "routes6": len(self.applied_tables.get((table_of(i), "6"), []))} for i in SLOTS],
+            "vpn": self.vpn,
+            "slices": [rel for _, rel, _ in (self.nft_sig or ())],
+            "moved": self.moved,
+        }
+        os.makedirs(self.state_dir, exist_ok=True)
+        tmp = os.path.join(self.state_dir, ".state.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(self.state_dir, "state.json"))
+
+    def tick(self, force=False):
+        for step in (self.sync_sysctl, self.sync_rules, lambda: self.sync_tables(force), lambda: self.sync_nft(force),
+                     self.move_procs, self.write_state):
+            try:
+                step()
+            except Exception as e:  # one failing step must not stop the others
+                log("step failed:", repr(e))
+
+    def down(self):
+        try:
+            os.unlink(os.path.join(self.state_dir, READY_FILE))
+        except OSError:
+            pass
+        run([prog("nft"), "delete", "table", "inet", NFT_TABLE])
+        for fam in ("4", "6"):
+            for c in rule_del_cmds(ip_json("-" + fam, "rule", "show"), fam):
+                self.ip(c)
+            for id_ in SLOTS:
+                self.ip(["-" + fam, "route", "flush", "table", str(table_of(id_))])
+
+
+def scan_leaves(procs):
+    out = {}
+    for pid, p in procs.items():
+        leaf = parse_leaf(p["cgroup"].lstrip("/"))
+        if leaf:
+            out[pid] = leaf
+    return out
+
+
+def root_daemon():
+    wake = {"now": False}
+
+    def on_usr1(*_):
+        wake["now"] = True
+    signal.signal(signal.SIGUSR1, on_usr1)       # first: a dispatcher wake-up during start must not kill it
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    r = Root()
+    r.load_homes()
+    r.tick(force=True)
+    # the dispatcher signals only while this file exists (root-down removes it); written after the handler is set
+    try:
+        os.makedirs(r.state_dir, exist_ok=True)
+        with open(os.path.join(r.state_dir, READY_FILE), "w") as f:
+            f.write("%d\n" % os.getpid())
+    except OSError as e:
+        log("ready file:", e)
+    while True:
+        end = time.monotonic() + POLL_S
+        while time.monotonic() < end and not wake["now"]:
+            time.sleep(0.1)
+        wake["now"] = False
+        r.tick()
+
+
+# ------------------------------------------------------------------ user side
+def holder_running(uid, id_):
+    return os.path.isdir(os.path.join(env("NETROUTE_CGROUP_ROOT", "/sys/fs/cgroup"), holder_rel(uid, id_)))
+
+
+def publish(rules):
+    rt = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    d = os.path.join(rt, "netroute")
+    os.makedirs(d, exist_ok=True)
+    text = json.dumps({"rules": rules}, sort_keys=True) + "\n"
+    path = os.path.join(d, "rules.json")
+    if _read(path) == text.strip():
+        return
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def user_daemon():
+    uid = os.getuid()
+    path = user_rules_file()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    asked = {}
+    while True:
+        rules = parse_rules(read_json(path))
+        for id_ in sorted(set(rules.values())):
+            if holder_running(uid, id_):
+                continue
+            # one start per 30 s per uplink: a unit that fails to start is not hammered
+            if time.monotonic() - asked.get(id_, -1e9) < 30:
+                continue
+            asked[id_] = time.monotonic()
+            rc, _, err = run([prog("systemctl"), "--user", "start", "netroute-hold@%s.service" % id_])
+            if rc != 0:
+                log("start holder", id_, "->", err.strip())
+        try:
+            publish(rules)
+        except OSError as e:
+            log("publish:", e)
+        time.sleep(POLL_S)
+
+
+def nm_devices():
+    """{ifname: {state, connection}} from nmcli (empty without NetworkManager)."""
+    rc, out, _ = run([prog("nmcli"), "-t", "-f", "DEVICE,STATE,CONNECTION", "device", "status"])
+    res = {}
+    if rc != 0:
+        return res
+    for line in out.splitlines():
+        parts = re.split(r"(?<!\\):", line)
+        if len(parts) >= 3:
+            dev, state, conn = (p.replace("\\:", ":") for p in parts[:3])
+            res[dev] = {"state": state, "connection": conn}
+    return res
+
+
+def status():
+    uplinks = detect_uplinks()
+    by_id = {i: n for n, i in uplinks.items()}
+    defaults = ip_json("-4", "route", "show", "default")
+    best = None
+    for r in defaults:
+        if best is None or (r.get("metric") or 0) < (best.get("metric") or 0):
+            best = r
+    links = {l.get("ifname"): l for l in ip_json("link", "show")}
+    nm = nm_devices()
+    rules = parse_rules(read_json(user_rules_file()))
+    state = read_json(os.path.join(env("NETROUTE_STATE_DIR", "/run/netroute"), "state.json")) or {}
+    root_ok = bool(state) and time.time() - (state.get("time") or 0) < 15
+    out = []
+    shown = set(KINDS) | set(by_id) | set(rules.values())
+    for id_ in SLOTS:
+        if id_ not in shown:
+            continue
+        n = by_id.get(id_, "")
+        has_default = any(r.get("dev") == n for r in defaults) if n else False
+        oper = (links.get(n) or {}).get("operstate", "") if n else ""
+        st = "up" if has_default else ("nolink" if not n else ("noroute" if oper in ("UP", "UNKNOWN") else "down"))
+        out.append({"id": id_, "kind": id_.rstrip("2"), "iface": n, "state": st,
+                    "default": bool(n) and best is not None and best.get("dev") == n,
+                    "connection": (nm.get(n) or {}).get("connection", "") if n else "",
+                    "table": table_of(id_)})
+    moved = {}
+    for key, count in (state.get("moved") or {}).items():
+        parts = key.split("/")
+        if len(parts) == 3 and parts[0] == str(os.getuid()):
+            moved[parts[2]] = moved.get(parts[2], 0) + count
+    return {"uplinks": out, "rules": rules, "root": root_ok, "moved": moved, "vpn": root_ok and bool(state.get("vpn"))}
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "status":
+        print(json.dumps(status()))
+    elif cmd == "user-daemon":
+        user_daemon()
+    elif cmd == "root-daemon":
+        root_daemon()
+    elif cmd == "root-down":
+        Root().down()
+    elif cmd == "render-nft":
+        sys.stdout.write(render_nft(find_slices(env("NETROUTE_CGROUP_ROOT", "/sys/fs/cgroup"))))
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

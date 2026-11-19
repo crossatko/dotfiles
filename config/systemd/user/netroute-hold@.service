@@ -1,0 +1,14 @@
+[Unit]
+Description=Per-app uplink %i: holder of the routed apps (netroute)
+# Docs: config/netroute/README.md. Creates the slice netroute-%i.slice (its cgroup is what nftables marks) and a
+# delegated cgroup: the sleep lives in the sub-cgroup `holder`, the root daemon puts the routed apps in sibling
+# sub-cgroups app-<name>. Started by netroute-user.service for every uplink a rule uses.
+
+[Service]
+Type=exec
+Slice=netroute-%i.slice
+Delegate=yes
+DelegateSubgroup=holder
+ExecStart=/usr/bin/sleep infinity
+# Stopping the holder must not kill the routed apps (they stay where they are, still routed until they exit).
+KillMode=process
