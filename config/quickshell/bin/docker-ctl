@@ -1,0 +1,137 @@
+#!/usr/bin/env -S python3 -I
+"""Docker containers and prune actions as JSON on stdout (Docker.qml runs this; `docker-ctl list | jq` to look).
+
+Uses the `docker` CLI (not the socket API), so the user's docker context and group rights apply.
+  list                          {ok, running, stopped, total, containers: [{id, name, image, state, running, status,
+                                project, ports}]}; running first, then stopped, each by project then name
+  stop|start|restart ID         {ok, action, id}
+  prune KIND                    KIND = containers (stopped) | images (dangling) | networks (unused) | buildcache |
+                                volumes (ALL unused volumes, named ones too: destroys data) | all (= `docker system
+                                prune`, no volumes); {ok, kind, reclaimed}  reclaimed = "1.2GB" ("" when docker
+                                prints none, e.g. networks)
+A failure prints {ok: false, error, kind} and exits 1. kind = "missing" (docker not installed), "daemon" (daemon not
+reachable or no permission: Docker.qml hides the chip), "failed" (anything else: the caller keeps its last answer).
+Env (tests): QS_DOCKER_BIN = the docker binary to run instead of `docker` (a fake script).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+PRUNE = {
+    "containers": ["container", "prune", "-f"],
+    "images": ["image", "prune", "-f"],
+    "networks": ["network", "prune", "-f"],
+    "buildcache": ["builder", "prune", "-f"],
+    "volumes": ["volume", "prune", "-a", "-f"],
+    "all": ["system", "prune", "-f"],
+}
+ACTIONS = ("stop", "start", "restart")
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+PROJECT_LABEL = "com.docker.compose.project"
+LIST_FMT = "\t".join(["{{.ID}}", "{{.Names}}", "{{.Image}}", "{{.State}}", "{{.Status}}", "{{.Ports}}", '{{.Label "%s"}}' % PROJECT_LABEL])
+DAEMON_HINTS = ("cannot connect to the docker daemon", "is the docker daemon running", "permission denied while trying to connect",
+                "dial unix", "error during connect", "docker daemon is not running")
+TIMEOUT = 120
+
+
+class Fail(Exception):
+    def __init__(self, error, kind="failed"):
+        super().__init__(error)
+        self.error = error
+        self.kind = kind
+
+
+def docker_bin():
+    want = os.environ.get("QS_DOCKER_BIN") or "docker"
+    path = shutil.which(want)
+    if not path:
+        raise Fail("docker is not installed", "missing")
+    return path
+
+
+def run(args):
+    try:
+        p = subprocess.run([docker_bin()] + args, capture_output=True, text=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Fail("docker did not answer in time")
+    except OSError as e:
+        raise Fail("cannot run docker: %s" % e.strerror, "missing")
+    if p.returncode != 0:
+        msg = (p.stderr.strip() or p.stdout.strip() or "docker exited with %d" % p.returncode)
+        kind = "daemon" if any(h in msg.lower() for h in DAEMON_HINTS) else "failed"
+        raise Fail(msg.splitlines()[0][:300] if kind == "failed" else "docker daemon not reachable", kind)
+    return p.stdout
+
+
+def short_ports(raw):
+    """'0.0.0.0:8080->80/tcp, [::]:8080->80/tcp, 3306/tcp' -> ['8080:80'] (published ports only, deduped, at most 3)"""
+    out = []
+    for part in raw.split(","):
+        m = re.search(r":(\d+)(?:-(\d+))?->(\d+)", part.strip())
+        if m:
+            host = m.group(1) + ("-" + m.group(2) if m.group(2) else "")
+            item = "%s:%s" % (host, m.group(3))
+            if item not in out:
+                out.append(item)
+    return out[:3]
+
+
+def parse_list(text):
+    rows = []
+    for line in text.splitlines():
+        f = line.split("\t")
+        if len(f) < 7:
+            continue
+        cid, name, image, state, status, ports, project = f[:7]
+        rows.append({"id": cid, "name": name, "image": image, "state": state, "running": state == "running",
+                     "status": status, "project": project, "ports": short_ports(ports)})
+    rows.sort(key=lambda r: (not r["running"], r["project"] == "", r["project"].lower(), r["name"].lower()))
+    return rows
+
+
+def cmd_list():
+    rows = parse_list(run(["ps", "-a", "--format", LIST_FMT]))
+    running = sum(1 for r in rows if r["running"])
+    return {"ok": True, "running": running, "stopped": len(rows) - running, "total": len(rows), "containers": rows}
+
+
+def cmd_action(action, cid):
+    if not ID_RE.match(cid):
+        raise Fail("bad container id")
+    run([action, cid])
+    return {"ok": True, "action": action, "id": cid}
+
+
+def reclaimed_of(text):
+    m = re.search(r"reclaimed space:\s*(\S+)", text, re.I)
+    return m.group(1) if m else ""
+
+
+def cmd_prune(kind):
+    if kind not in PRUNE:
+        raise Fail("unknown prune kind: %s" % kind)
+    return {"ok": True, "kind": kind, "reclaimed": reclaimed_of(run(PRUNE[kind]))}
+
+
+def main(argv):
+    try:
+        if len(argv) == 1 and argv[0] == "list":
+            out = cmd_list()
+        elif len(argv) == 2 and argv[0] in ACTIONS:
+            out = cmd_action(argv[0], argv[1])
+        elif len(argv) == 2 and argv[0] == "prune":
+            out = cmd_prune(argv[1])
+        else:
+            raise Fail("usage: docker-ctl list | stop|start|restart ID | prune KIND")
+    except Fail as e:
+        print(json.dumps({"ok": False, "error": e.error, "kind": e.kind}))
+        return 1
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

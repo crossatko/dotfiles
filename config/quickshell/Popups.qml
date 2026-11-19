@@ -35,6 +35,7 @@ Singleton {
         ai:     { source: "AiPanel.qml",     width: 400 },               // profile cards
         weather: { source: "WeatherPanel.qml", width: Theme.popupW },   // current conditions, hours, days
         reminder: { source: "ReminderPanel.qml", width: Theme.popupW },   // minutes picker / countdown
+        docker: { source: "DockerPanel.qml", width: 460 },            // containers with Restart / Stop / Start, clean-up
         vm:     { source: "VmPanel.qml",     width: 440 }                // VM cards with meters
     })
 

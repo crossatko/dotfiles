@@ -147,6 +147,7 @@ Singleton {
     readonly property string logoutAlt: "\ue0ce"   // log-out
     readonly property string rocket: "\ue0fc"   // rocket
     readonly property string cube: "\ue104"   // box
+    readonly property string container: "\ue177"   // container (Docker chip, popup rows)
     readonly property string thumbtack: "\ue125"   // pin
     readonly property string keyboard: "\ue120"   // keyboard
     readonly property string gamepad: "\ue265"   // gamepad-2

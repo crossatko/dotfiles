@@ -187,7 +187,7 @@ PanelWindow {
     readonly property var layout: BarWidgets.layoutFor(BarWidgets.keyOf(bar.screen))
     readonly property var widgetComps: ({
         workspaces: wsComp, recording: recComp, vm: vmComp, media: mediaComp, caffeine: caffeineComp, cpu: cpuComp, memory: memComp,
-        homeassistant: haComp, ai: aiComp, btc: btcComp, weather: weatherComp, reminder: reminderComp, volume: volumeComp, network: netComp, bluetooth: btComp,
+        homeassistant: haComp, ai: aiComp, docker: dockerComp, btc: btcComp, weather: weatherComp, reminder: reminderComp, volume: volumeComp, network: netComp, bluetooth: btComp,
         tray: trayComp, dnd: dndComp, calendar: calComp, clock: clockComp, controlcenter: bellComp
     })
 
@@ -435,6 +435,16 @@ PanelWindow {
                 text: Weather.current ? Weather.temp(Weather.current.temp) : ""
                 color: Weather.stale ? ink.muted : ink.fg
             }
+        }
+    }
+    // Docker (Docker.qml): container glyph + running count; hidden without docker / daemon; click = the popup, right click = refresh
+    Component {
+        id: dockerComp
+        DockerChip {
+            id: dockerChip
+            Component.onCompleted: bar.reg("docker", dockerChip)
+            active: bar.isOpen("docker")
+            onClicked: mouse => mouse.button === Qt.RightButton ? Docker.refresh() : bar.pop("docker", dockerChip)
         }
     }
     // Bitcoin price (Btc.qml): icon + compact price + 24 h trend arrow (accent up, plain fg down: a falling price is

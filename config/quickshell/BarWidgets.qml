@@ -30,7 +30,8 @@ Singleton {
         { id: "memory",     title: "Memory",       icon: Icons.memory, section: "right" },
         { id: "homeassistant", title: "Home Assistant", icon: Icons.homeAssistant, section: "right" },
         { id: "ai",         title: "AI usage",     icon: Icons.ai, section: "right" },
-        { id: "volume",     title: "Volume",       icon: Icons.volumeHigh, section: "right" },
+        { id: "docker",     title: "Docker",       icon: Icons.container, section: "right", before: "ai" },   // running containers; hidden while docker is missing / its daemon is down; polls only while shown
+        { id: "volume",    title: "Volume",       icon: Icons.volumeHigh, section: "right" },
         { id: "network",    title: "Network",      icon: Icons.wifi, section: "right" },
         { id: "bluetooth",  title: "Bluetooth",    icon: Icons.bluetooth, section: "right" },
         { id: "tray",       title: "Tray",         icon: Icons.ellipsis, section: "right" },   // a row of app indicators

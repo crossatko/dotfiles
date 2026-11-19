@@ -56,6 +56,14 @@ HaEntity 1.0 HaEntity.qml
 HaVacuum 1.0 HaVacuum.qml
 singleton AiUsage 1.0 AiUsage.qml
 singleton Btc 1.0 Btc.qml
+singleton Docker 1.0 Docker.qml
+DockerChip 1.0 DockerChip.qml
+DockerPanel 1.0 DockerPanel.qml
+DockerGroup 1.0 DockerGroup.qml
+DockerRow 1.0 DockerRow.qml
+DockerPrune 1.0 DockerPrune.qml
+DockerPruneRow 1.0 DockerPruneRow.qml
+ConfirmBtn 1.0 ConfirmBtn.qml
 AiLimit 1.0 AiLimit.qml
 singleton Weather 1.0 Weather.qml
 singleton WeatherBlur 1.0 WeatherBlur.qml
