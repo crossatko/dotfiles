@@ -8,7 +8,8 @@ import QtQuick.Layouts
 // dimmer line-end text (tinted `noteTint`, default muted). `currentIndex` the one shown. Never changes currentIndex
 // itself: picking emits picked(index) and folds the list. `headText` overrides the head label (a busy state), `headIcon`
 // puts a glyph in front of the head. `family` on an option draws its label in that font. `maxListHeight` > 0 caps the
-// unfolded list at that height and scrolls it (wheel, ScrollTrack bar). Long labels elide. `toggled(open)` fires when the head opens / folds the list.
+// unfolded list at that height and scrolls it (wheel, ScrollTrack bar). `searchable` adds a filter field above the list
+// (focused on open; typing hides options whose label and note do not contain the text; Enter picks the first match, Esc folds). Long labels elide. `toggled(open)` fires when the head opens / folds the list.
 ColumnLayout {
     id: dsel
 
@@ -20,17 +21,39 @@ ColumnLayout {
     property string headText: ""
     property string headIcon: ""
     property real maxListHeight: 0                     // 0 = the list grows to all its options
+    property bool searchable: false                    // a filter field above the list: typing narrows the options by label and note
+    property string searchPlaceholder: "Search"
+    readonly property string query: searchBox.text.trim().toLowerCase()
+    readonly property real searchH: searchable ? Theme.controlH + Theme.gapTight : 0
     readonly property var current: currentIndex >= 0 && currentIndex < options.length ? options[currentIndex] : null
     signal picked(int index)
     signal toggled(bool open)
 
     spacing: Theme.gapTight
 
-    // a capped list opens scrolled to the current choice
-    onOpenChanged: if (open && maxListHeight > 0) {
-        const step = Theme.controlH + Theme.gapTight
-        scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - maxListHeight, currentIndex * step - (maxListHeight - step) / 2))
+    function matches(o) {
+        return query === "" || String(o.label).toLowerCase().indexOf(query) >= 0 || String(o.note ?? "").toLowerCase().indexOf(query) >= 0
     }
+    // Enter in the filter: pick the first option that still matches (indexes stay those of `options`)
+    function pickFirstMatch() {
+        const i = options.findIndex(o => matches(o))
+        if (i < 0) return
+        open = false
+        picked(i)
+    }
+
+    // a capped list opens scrolled to the current choice; a searchable one opens with the filter focused and empty
+    onOpenChanged: {
+        if (open && maxListHeight > 0) {
+            const step = Theme.controlH + Theme.gapTight
+            scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - maxListHeight, currentIndex * step - (maxListHeight - step) / 2))
+        }
+        if (searchable) {
+            if (open) Qt.callLater(searchBox.focusField)
+            else searchBox.text = ""
+        }
+    }
+    onQueryChanged: scroller.contentY = 0
 
     Rectangle {
         id: headBox
@@ -72,11 +95,21 @@ ColumnLayout {
     FoldBox {
         Layout.fillWidth: true
         open: dsel.open
-        contentHeight: dsel.maxListHeight > 0 ? Math.min(list.implicitHeight, dsel.maxListHeight) : list.implicitHeight
+        contentHeight: dsel.searchH + (dsel.maxListHeight > 0 ? Math.min(list.implicitHeight, dsel.maxListHeight) : list.implicitHeight)
 
+        FieldBox {
+            id: searchBox
+            visible: dsel.searchable
+            anchors { left: parent.left; right: parent.right; top: parent.top }
+            height: Theme.controlH
+            placeholder: dsel.searchPlaceholder
+            outerRadius: Theme.radiusItem; inset: 0
+            onAccepted: dsel.pickFirstMatch()
+            onCancelled: dsel.open = false
+        }
         Flickable {
             id: scroller
-            anchors.fill: parent
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: parent.top; topMargin: dsel.searchH }
             contentWidth: width
             contentHeight: list.implicitHeight
             interactive: false
@@ -92,6 +125,7 @@ ColumnLayout {
                         required property var modelData
                         required property int index
                         readonly property bool isCurrent: index === dsel.currentIndex
+                        visible: dsel.matches(modelData)     // a hidden row takes no room in the layout
                         Layout.fillWidth: true
                         implicitHeight: Theme.controlH
                         radius: Theme.radiusItem
@@ -113,7 +147,7 @@ ColumnLayout {
         }
         Loader {
             active: dsel.maxListHeight > 0
-            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+            anchors { right: parent.right; top: parent.top; bottom: parent.bottom; topMargin: dsel.searchH }
             sourceComponent: ScrollTrack { target: scroller }
         }
     }

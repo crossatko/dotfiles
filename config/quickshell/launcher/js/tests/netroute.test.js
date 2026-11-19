@@ -39,6 +39,17 @@ test("appChoices: one per executable, sorted, taken and denied left out", () => 
     assert.deepStrictEqual(Array.from(c, x => x.exe), ["brave", "steam"]);
 });
 
+test("appChoices: the app entry names the row, not one of its game shortcuts", () => {
+    const games = [
+        { id: "Alpha Quest", name: "Alpha Quest", command: ["steam", "steam://rungameid/111"] },
+        { id: "Beta Racer", name: "Beta Racer", command: ["steam", "steam://rungameid/222"] },
+    ];
+    const withApp = N.appChoices([...games, { id: "steam", name: "Steam", command: ["/usr/bin/steam", "%U"] }], {});
+    assert.deepStrictEqual(Array.from(withApp, x => [x.label, x.exe]), [["Steam", "steam"]]);
+    const only = N.appChoices(games, {});
+    assert.deepStrictEqual(Array.from(only, x => [x.label, x.exe]), [["steam", "steam"]]);
+});
+
 test("slots and deny list match the netroute program", () => {
     const src = fs.readFileSync(path.join(__dirname, "../../../../netroute/bin/netroute"), "utf8");
     const slots = /SLOTS = \(([^)]*)\)/.exec(src)[1].match(/"[^"]+"/g).map(s => s.slice(1, -1));

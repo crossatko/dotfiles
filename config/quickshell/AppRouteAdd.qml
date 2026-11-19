@@ -35,6 +35,8 @@ ColumnLayout {
             currentIndex: add.appIndex
             emptyText: "Pick an app"
             maxListHeight: 220
+            searchable: true
+            searchPlaceholder: "Search apps"
             onPicked: i => { add.appIndex = i; typed.text = ""; add.problem = "" }
         }
         FieldBox {
