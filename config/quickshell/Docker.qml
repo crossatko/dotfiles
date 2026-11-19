@@ -74,6 +74,7 @@ Singleton {
     property var settling: ({})              // id -> true: the action is done, its busy mark waits for the next list
     // a new list starts only after the old one's answer was handled, so listSettle always belongs to the run that answers
     function refresh() {
+        if (listWaiting && !listProc.running && !listReap.running) listWaiting = false   // the run never started or never reported: do not freeze polling
         if (listProc.running || listWaiting) { again = true; return }
         listSettle = Object.keys(settling)
         listWaiting = true
@@ -186,7 +187,11 @@ Singleton {
         onRunningChanged: if (!running) reap.restart()
     }
     Timer { id: reap; interval: 500; onTriggered: if (!jobProc.running) { docker.killed = false; docker.finish(null, "docker-ctl exited without an answer"); docker.next() } }
-    Timer { id: watchdog; interval: 150000; onTriggered: { docker.killed = true; jobProc.running = false; docker.finish(null, "docker-ctl did not finish") } }
+    Timer { id: watchdog; interval: 150000; onTriggered: {
+            // only a process that still runs can report late; else killed would never clear and block every later job
+            if (jobProc.running) { docker.killed = true; jobProc.running = false }
+            docker.finish(null, "docker-ctl did not finish")
+        } }
 
     IpcHandler {
         target: "docker"
