@@ -79,16 +79,13 @@ Singleton {
     Timer {
         id: saver
         interval: 300
-        onTriggered: {
-            Quickshell.execDetached(["mkdir", "-p", nr.dir])
-            writer.restart()
-        }
+        onTriggered: mkdir.running = true
     }
-    // mkdir runs detached: a moment before the write
-    Timer {
-        id: writer
-        interval: 150
-        onTriggered: { nr.lastText = nr.serialize(); fileView.setText(nr.lastText); nr.startDaemon(); nr.refresh() }
+    // the write waits for the folder: it exists when mkdir has exited
+    Process {
+        id: mkdir
+        command: ["mkdir", "-p", nr.dir]
+        onExited: { nr.lastText = nr.serialize(); fileView.setText(nr.lastText); nr.startDaemon(); nr.refresh() }
     }
     // on every save (removing the last rule too: the daemon must publish the empty list), and at start while a rule exists
     function startDaemon() { Quickshell.execDetached(["sh", "-c", startCmd]) }
@@ -102,8 +99,8 @@ Singleton {
         watchChanges: true
         atomicWrites: true
         onFileChanged: reload()
-        onLoaded: if (!saver.running && !writer.running && text() !== nr.lastText) { nr.parse(text()); nr.lastText = text() }
-        onLoadFailed: if (!saver.running && !writer.running) nr.parse("")
+        onLoaded: if (!saver.running && !mkdir.running && text() !== nr.lastText) { nr.parse(text()); nr.lastText = text() }
+        onLoadFailed: if (!saver.running && !mkdir.running) nr.parse("")
     }
 
     // ---- live status ----

@@ -230,6 +230,7 @@ singleton NetRoute 1.0 NetRoute.qml
 UplinkPicker 1.0 UplinkPicker.qml
 UplinkRow 1.0 UplinkRow.qml
 AppRouteRow 1.0 AppRouteRow.qml
+IconBtn 1.0 IconBtn.qml
 AppRouteAdd 1.0 AppRouteAdd.qml
 MediaActions 1.0 MediaActions.qml
 VDivider 1.0 VDivider.qml

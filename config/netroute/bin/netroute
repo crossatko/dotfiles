@@ -27,17 +27,27 @@ Commands:
 Test hooks (env): NETROUTE_IP, NETROUTE_NFT, NETROUTE_NMCLI, NETROUTE_SYSTEMCTL (programs), NETROUTE_SYSFS_NET
 (/sys/class/net), NETROUTE_CGROUP_ROOT (/sys/fs/cgroup), NETROUTE_PROC (/proc), NETROUTE_RUN_USER (/run/user),
 NETROUTE_STATE_DIR (/run/netroute), NETROUTE_CONF (/etc/netroute.conf), NETROUTE_RULES_FILE (the user's rules,
-default $QS_NETROUTE_FILE or ${XDG_STATE_HOME:-~/.local/state}/quickshell/netroute.json), NETROUTE_POLL_S.
+default $QS_NETROUTE_FILE or ${XDG_STATE_HOME:-~/.local/state}/quickshell/netroute.json), NETROUTE_POLL_S,
+NETROUTE_IF_INET6 (/proc/net/if_inet6), NETROUTE_IPV6_DISABLE (/proc/sys/net/ipv6/conf/all/disable_ipv6).
+
+While a Mullvad tunnel interface exists (any interface name containing "mullvad") the daemon removes its ip rules and
+the nftables table: Mullvad's rules and firewall decide the route, and apps follow the VPN.
 """
 
-import json
-import os
-import re
 import signal
-import stat
-import subprocess
 import sys
-import time
+
+if len(sys.argv) > 1 and sys.argv[1] == "root-daemon":
+    # A dispatcher wake-up (SIGUSR1) while Python still starts must not kill the daemon (default action: terminate).
+    # root_daemon() installs the real handler; its first tick runs anyway.
+    signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import stat  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
 
 SLOTS = ("lan", "tether", "wifi", "lan2", "tether2", "wifi2")
 KINDS = ("lan", "tether", "wifi")
@@ -49,6 +59,7 @@ PRIO_LOCAL = 5300
 PRIO_TABLE = 5310
 TETHER_DRIVERS = {"rndis_host", "cdc_ether", "cdc_ncm", "ipheth", "cdc_mbim", "qmi_wwan"}
 NFT_TABLE = "netroute"
+READY_FILE = "ready"    # in the state dir: the daemon runs and handles SIGUSR1 (the NM dispatcher checks it)
 CG_LEVEL = 5            # user.slice / user-UID.slice / user@UID.service / netroute.slice / netroute-ID.slice
 APP_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
 # Never a rule: these are ancestors of (nearly) every app, so a rule would pull the whole session onto one uplink.
@@ -252,14 +263,73 @@ def table_routes(main_routes, ifname):
     return out
 
 
+UNREACHABLE_V6 = ["unreachable", "default", "metric", "4096"]
+
+
 def desired_tables(uplinks, main4, main6):
-    """{table: {"4": [...], "6": [...]}} for every slot (empty lists = the slot falls through)."""
+    """{table: {"4": [...], "6": [...]}} for every slot (empty lists = the slot falls through).
+
+    An uplink that has IPv4 routes but no IPv6 default route gets `unreachable default` in its v6 table: the lookup
+    ends there instead of falling through to the main table, so IPv6 does not leave over another uplink and the app
+    falls back to IPv4 over the chosen uplink (Happy Eyeballs). A down uplink keeps both tables empty."""
     by_id = {i: n for n, i in uplinks.items()}
     out = {}
     for id_ in SLOTS:
         n = by_id.get(id_)
-        out[table_of(id_)] = {"4": table_routes(main4, n) if n else [], "6": table_routes(main6, n) if n else []}
+        r4 = table_routes(main4, n) if n else []
+        r6 = table_routes(main6, n) if n else []
+        if r4 and not any(a[0] == "default" for a in r6):
+            r6.append(list(UNREACHABLE_V6))
+        out[table_of(id_)] = {"4": r4, "6": r6}
     return out
+
+
+def route_sig_args(a):
+    """`ip route replace` arguments (table_cmds input) -> (type, dst, gateway, dev, metric); metric None = not given."""
+    typ = "unicast"
+    if a[0] == "unreachable":
+        typ, a = "unreachable", a[1:]
+    kv = {a[i]: a[i + 1] for i in range(1, len(a) - 1) if a[i] in ("via", "dev", "metric")}
+    return (typ, a[0], kv.get("via"), kv.get("dev"), kv.get("metric"))
+
+
+def route_sig_json(r):
+    """One `ip -j route show table N` entry -> the same tuple."""
+    m = r.get("metric")
+    return (r.get("type", "unicast"), r.get("dst"), r.get("gateway"), r.get("dev"), None if m is None else str(m))
+
+
+def tables_match(kernel, routes):
+    """Does the kernel table hold exactly the wanted routes? (metric compared only where the wanted route names one)"""
+    have = sorted(route_sig_json(r) for r in kernel)
+    want = sorted(route_sig_args(a) for a in routes)
+    if len(have) != len(want):
+        return False
+    for h, w in zip(have, want):
+        if h[:4] != w[:4] or (w[4] is not None and h[4] != w[4]):
+            return False
+    return True
+
+
+def ipv6_enabled():
+    """False when the kernel has no IPv6 or it is disabled for all interfaces (then `ip -6` only fails)."""
+    if not os.path.exists(env("NETROUTE_IF_INET6", "/proc/net/if_inet6")):
+        return False
+    return _read(env("NETROUTE_IPV6_DISABLE", "/proc/sys/net/ipv6/conf/all/disable_ipv6")) != "1"
+
+
+def families():
+    return ("4", "6") if ipv6_enabled() else ("4",)
+
+
+def vpn_active():
+    """A Mullvad tunnel interface exists (`wg0-mullvad`, `wg-mullvad`, ...; the daemon removes it on disconnect).
+    Mullvad's own rules and firewall then decide the route: ours would send traffic outside the tunnel, which its
+    firewall rejects."""
+    try:
+        return any("mullvad" in n for n in os.listdir(env("NETROUTE_SYSFS_NET", "/sys/class/net")))
+    except OSError:
+        return False
 
 
 def table_cmds(table, fam, routes):
@@ -546,7 +616,8 @@ class Root:
         self.state_dir = env("NETROUTE_STATE_DIR", "/run/netroute")
         self.applied_tables = {}
         self.nft_sig = None
-        self.homes = {}         # pid -> rel cgroup it came from
+        self.vpn = False
+        self.homes = {}        # pid -> rel cgroup it came from
         self.app_homes = {}     # (uid, app) -> first home seen
         self.failed = set()     # (pid, target) already logged
         self.uplinks = {}
@@ -554,36 +625,57 @@ class Root:
 
     def ip(self, args):
         rc, _, err = run([prog("ip"), *args])
-        quiet = ("File exists", "No such process", "does not exist")   # already there / already gone / empty table
+        # already there / already gone / empty table / IPv6 not available
+        quiet = ("File exists", "No such process", "does not exist", "not supported")
         if rc != 0 and not any(q in err for q in quiet):
             log("ip", " ".join(args), "->", err.strip())
 
     def sync_rules(self):
-        for fam in ("4", "6"):
-            for c in rule_cmds(ip_json("-" + fam, "rule", "show"), fam):
+        """Our slot rules exist, except while a Mullvad tunnel is up (then the VPN decides: rules removed)."""
+        self.vpn = vpn_active()
+        for fam in families():
+            existing = ip_json("-" + fam, "rule", "show")
+            for c in (rule_del_cmds(existing, fam) if self.vpn else rule_cmds(existing, fam)):
                 self.ip(c)
 
     def sync_tables(self, force=False):
+        """The tables hold the uplinks' routes. Compared with the kernel, not with what we applied: the kernel drops
+        a device's routes from every table when it loses its last address (link flap, same lease after reconnect)."""
         self.uplinks = detect_uplinks()
+        fams = families()
         want = desired_tables(self.uplinks, ip_json("-4", "route", "show", "table", "main"),
-                              ip_json("-6", "route", "show", "table", "main"))
-        for table, fams in want.items():
-            for fam, routes in fams.items():
+                              ip_json("-6", "route", "show", "table", "main") if "6" in fams else [])
+        for table, per_fam in want.items():
+            for fam, routes in per_fam.items():
+                if fam not in fams:
+                    continue
                 key = (table, fam)
-                if not force and self.applied_tables.get(key) == routes:
+                if not force and tables_match(ip_json("-" + fam, "route", "show", "table", str(table)), routes):
+                    self.applied_tables[key] = routes
                     continue
                 for c in table_cmds(table, fam, routes):
                     self.ip(c)
                 self.applied_tables[key] = routes
 
+    def nft_present(self):
+        return run([prog("nft"), "list", "table", "inet", NFT_TABLE])[0] == 0
+
     def sync_nft(self, force=False):
+        if self.vpn:
+            # our ct mark bits would change the connection mark Mullvad's firewall matches: no table while it is up
+            if self.nft_sig is not None or force or self.nft_present():
+                run([prog("nft"), "delete", "table", "inet", NFT_TABLE])
+            self.nft_sig = None
+            return
         slices = find_slices(self.cgroot)
         sig = tuple(slices)
-        if not force and sig == self.nft_sig:
+        # reload when the slices changed, or when the table is gone (someone flushed the ruleset)
+        if not force and sig == self.nft_sig and self.nft_present():
             return
         rc, _, err = run([prog("nft"), "-f", "-"], input_=render_nft(slices))
         if rc != 0:
             log("nft load failed:", err.strip())
+            self.nft_sig = None
             return
         self.nft_sig = sig
 
@@ -661,6 +753,16 @@ class Root:
                     log("move", pid, "->", target, e)
                 continue
             src = procs[pid]["cgroup"]
+            # The pid can still change under us between the check and the write (reuse, or an exec of a setuid
+            # program): look again, and put the process back where it was when it is not the one we planned to move.
+            after = read_proc(self.proc, str(pid))
+            if after and (after["start"] != procs[pid]["start"] or after["uid"] != procs[pid]["uid"]):
+                try:
+                    with open(os.path.join(self.cgroot, src.lstrip("/"), "cgroup.procs"), "w") as f:
+                        f.write(str(pid))
+                except OSError as e:
+                    log("move back", pid, "->", src, e)
+                continue
             procs[pid]["cgroup"] = "/" + target       # the counts below see the move
             if kind == "in":
                 src = src.lstrip("/")
@@ -710,6 +812,7 @@ class Root:
             "uplinks": [{"id": i, "iface": by_id.get(i, ""), "table": table_of(i), "mark": "0x%08x" % mark_of(i),
                          "routes4": len(self.applied_tables.get((table_of(i), "4"), [])),
                          "routes6": len(self.applied_tables.get((table_of(i), "6"), []))} for i in SLOTS],
+            "vpn": self.vpn,
             "slices": [rel for _, rel, _ in (self.nft_sig or ())],
             "moved": self.moved,
         }
@@ -729,6 +832,10 @@ class Root:
                 log("step failed:", repr(e))
 
     def down(self):
+        try:
+            os.unlink(os.path.join(self.state_dir, READY_FILE))
+        except OSError:
+            pass
         run([prog("nft"), "delete", "table", "inet", NFT_TABLE])
         for fam in ("4", "6"):
             for c in rule_del_cmds(ip_json("-" + fam, "rule", "show"), fam):
@@ -756,6 +863,13 @@ def root_daemon():
     r = Root()
     r.load_homes()
     r.tick(force=True)
+    # the dispatcher signals only while this file exists (root-down removes it); written after the handler is set
+    try:
+        os.makedirs(r.state_dir, exist_ok=True)
+        with open(os.path.join(r.state_dir, READY_FILE), "w") as f:
+            f.write("%d\n" % os.getpid())
+    except OSError as e:
+        log("ready file:", e)
     while True:
         end = time.monotonic() + POLL_S
         while time.monotonic() < end and not wake["now"]:

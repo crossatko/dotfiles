@@ -30,14 +30,11 @@ ColumnLayout {
             uplinkId: ar.uplinkId
             onChosen: id => NetRoute.setRule(ar.app, id)
         }
-        Btn {
+        IconBtn {
             objectName: "btn-route-remove-" + ar.app
             glyph: Icons.xmark
             tip: "Remove this rule"
-            minWidth: Theme.controlH
-            implicitHeight: Theme.controlH
             Layout.alignment: Qt.AlignTop
-            outerRadius: Theme.radiusPage; inset: 9
             onClicked: NetRoute.unsetRule(ar.app)
         }
     }

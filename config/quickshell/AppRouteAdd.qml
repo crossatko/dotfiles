@@ -54,15 +54,12 @@ ColumnLayout {
             uplinkId: add.uplinkId
             onChosen: id => add.uplinkId = id
         }
-        Btn {
+        IconBtn {
             objectName: "btn-route-add"
             glyph: Icons.plus
             tip: "Add this rule"
-            minWidth: Theme.controlH
-            implicitHeight: Theme.controlH
             Layout.alignment: Qt.AlignTop
             enabledLook: add.exe !== ""
-            outerRadius: Theme.radiusPage; inset: 9
             onClicked: add.submit()
         }
     }

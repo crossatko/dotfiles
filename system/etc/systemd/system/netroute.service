@@ -7,9 +7,9 @@ After=network-pre.target NetworkManager.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/lib/netroute/netroute root-daemon
-# leaves no rule, route or nftables table behind (apps then use the default route)
-ExecStopPost=/usr/local/lib/netroute/netroute root-down
+ExecStart=/usr/bin/python3 -I /usr/local/lib/netroute/netroute root-daemon
+# leaves no rule, route or nftables table behind (apps then use the default route); also removes the ready file
+ExecStopPost=/usr/bin/python3 -I /usr/local/lib/netroute/netroute root-down
 Restart=on-failure
 RestartSec=5
 RuntimeDirectory=netroute
@@ -21,6 +21,23 @@ Environment=NETROUTE_STATE_DIR=/run/netroute
 ProtectSystem=strict
 ProtectHome=read-only
 NoNewPrivileges=yes
+# Capabilities (reasoned from the code, not tested as root):
+#   CAP_NET_ADMIN        ip rule / ip route / nft (netlink), write net.ipv4.conf.all.src_valid_mark
+#   CAP_DAC_OVERRIDE     write cgroup.procs of the user-owned holder cgroups, read /run/user/UID/netroute (mode 700)
+#   CAP_DAC_READ_SEARCH  traverse the users' runtime directories
+#   CAP_CHOWN            hand the new app cgroup to its user
+#   CAP_SYS_PTRACE       readlink /proc/PID/exe of other users' processes (the app name)
+# No CAP_KILL: the daemon sends no signal. Address families: only netlink (ip, nft) and Unix sockets.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_SYS_PTRACE
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

@@ -140,6 +140,50 @@ class Inside(unittest.TestCase):
     def route_in(self, mark):
         return out("ip", "route", "get", "198.51.100.10", "from", "203.0.113.5", "iif", "usb0", "mark", mark)
 
+    def test_3c_flap_restores_table(self):
+        # the kernel flushes a device's routes from every table when it loses its last address
+        self.assertIn("default via 198.51.100.1", out("ip", "route", "show", "table", "1002"))
+        sh("ip", "addr", "del", "198.51.100.10/24", "dev", "usb0")
+        self.assertEqual(out("ip", "route", "show", "table", "1002").strip(), "")
+        sh("ip", "addr", "add", "198.51.100.10/24", "dev", "usb0")            # same lease again
+        sh("ip", "route", "add", "default", "via", "198.51.100.1", "dev", "usb0", "metric", "200")
+        self.assertEqual(out("ip", "route", "show", "table", "1002").strip(), "")
+        self.root.sync_tables()                                              # a normal tick, not forced
+        self.assertIn("default via 198.51.100.1", out("ip", "route", "show", "table", "1002"))
+        self.assertIn("dev usb0", self.route("203.0.113.5", "0x02000000"))
+
+    def test_3d_missing_nft_table_is_reloaded(self):
+        sh("nft", "delete", "table", "inet", "netroute")
+        self.root.sync_nft()
+        self.assertIn("netroute", out("nft", "list", "tables"))
+
+    def test_3e_ipv6_without_default_is_unreachable(self):
+        if not self.nr.ipv6_enabled():
+            self.skipTest("no IPv6 in this namespace")
+        self.root.sync_tables()
+        self.assertIn("unreachable default", out("ip", "-6", "route", "show", "table", "1002"))
+        self.assertIn("unreachable default", out("ip", "-6", "route", "show", "table", "1001"))
+        self.assertEqual(out("ip", "-6", "route", "show", "table", "1003").strip(), "")   # wifi: absent, falls through
+        r = subprocess.run(["ip", "-6", "route", "get", "2001:db8::1", "mark", "0x02000000"],  # privacy-ok: documentation prefix
+                           capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)                                 # unreachable, not another uplink
+
+    def test_3f_vpn_removes_rules_and_table(self):
+        sysfs = os.environ["NETROUTE_SYSFS_NET"]
+        os.makedirs(os.path.join(sysfs, "wg0-mullvad"))
+        try:
+            self.root.sync_rules()
+            self.root.sync_nft()
+            self.assertNotIn("0xf000000", out("ip", "rule", "show"))
+            self.assertNotIn("netroute", out("nft", "list", "tables"))
+            self.assertIn("lookup 52", out("ip", "rule", "show"))
+        finally:
+            os.rmdir(os.path.join(sysfs, "wg0-mullvad"))
+        self.root.sync_rules()
+        self.root.sync_nft()
+        self.assertIn("0xf000000", out("ip", "rule", "show"))
+        self.assertIn("netroute", out("nft", "list", "tables"))
+
     def test_4_down_uplink_falls_back(self):
         sh("ip", "route", "del", "default", "via", "198.51.100.1", "dev", "usb0")
         sh("ip", "addr", "flush", "dev", "usb0")

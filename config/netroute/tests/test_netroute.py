@@ -296,6 +296,77 @@ class Moves(unittest.TestCase):
         self.assertEqual([x[0] for x in m], [201])
 
 
+class Hardening(unittest.TestCase):
+    def test_v6_unreachable_only_with_v4(self):
+        main6 = [{"dst": "2001:db8::/64", "dev": "usb0", "metric": 100}]     # privacy-ok: documentation prefix
+        t = nr.desired_tables({"eth0": "lan", "usb0": "tether"}, MAIN4, main6)
+        self.assertEqual(t[1002]["6"][-1], ["unreachable", "default", "metric", "4096"])
+        self.assertEqual(t[1001]["6"], [nr.UNREACHABLE_V6])                   # lan: IPv4 only, no IPv6 at all
+        self.assertEqual(t[1003], {"4": [], "6": []})                         # wifi absent: falls through
+        main6.append({"dst": "default", "gateway": "fe80::1", "dev": "usb0", "metric": 100})
+        t = nr.desired_tables({"usb0": "tether"}, MAIN4, main6)
+        self.assertNotIn(nr.UNREACHABLE_V6, t[1002]["6"])
+
+    def test_tables_match_kernel(self):
+        want = [["198.51.100.0/24", "dev", "usb0", "metric", "101"],
+                ["default", "via", "198.51.100.1", "dev", "usb0", "metric", "101"], nr.UNREACHABLE_V6]
+        kernel = [{"dst": "198.51.100.0/24", "dev": "usb0", "metric": 101},
+                  {"dst": "default", "gateway": "198.51.100.1", "dev": "usb0", "metric": 101},
+                  {"type": "unreachable", "dst": "default", "metric": 4096}]
+        self.assertTrue(nr.tables_match(kernel, want))
+        self.assertFalse(nr.tables_match(kernel[:2], want))                  # flushed by the kernel
+        self.assertFalse(nr.tables_match([], want))
+        self.assertTrue(nr.tables_match([], []))
+
+    def test_vpn_and_ipv6_detection(self):
+        with tempfile.TemporaryDirectory() as t:
+            sysfs = os.path.join(t, "net")
+            os.makedirs(os.path.join(sysfs, "eth0"))
+            os.environ["NETROUTE_SYSFS_NET"] = sysfs
+            os.environ["NETROUTE_IF_INET6"] = os.path.join(t, "if_inet6")
+            os.environ["NETROUTE_IPV6_DISABLE"] = os.path.join(t, "disable_ipv6")
+            try:
+                self.assertFalse(nr.vpn_active())
+                os.makedirs(os.path.join(sysfs, "wg0-mullvad"))
+                self.assertTrue(nr.vpn_active())
+                self.assertEqual(nr.families(), ("4",))                      # no if_inet6
+                write(os.path.join(t, "if_inet6"), "")
+                self.assertEqual(nr.families(), ("4", "6"))
+                write(os.path.join(t, "disable_ipv6"), "1\n")
+                self.assertEqual(nr.families(), ("4",))
+            finally:
+                for k in ("NETROUTE_SYSFS_NET", "NETROUTE_IF_INET6", "NETROUTE_IPV6_DISABLE"):
+                    del os.environ[k]
+
+    def test_move_back_when_pid_changes_after_write(self):
+        with tempfile.TemporaryDirectory() as t:
+            cg = os.path.join(t, "cg")
+            src = "user.slice/user-1000.slice/session-1.scope"
+            leaf = nr.leaf_rel(1000, "tether", "steam")
+            for rel in (src, leaf):
+                write(os.path.join(cg, rel, "cgroup.procs"), "")
+            info = {"ppid": 100, "uid": 1000, "names": {"steam"}, "cgroup": "/" + src, "start": "1"}
+            seen = []
+
+            def fake_read(proc, pid):
+                seen.append(pid)
+                return dict(info, start="1" if len(seen) < 2 else "2")       # pre-check, then after the write
+
+            saved = (nr.scan, nr.read_proc, nr.published_rules)
+            nr.scan = lambda proc: {42: dict(info)}
+            nr.read_proc = fake_read
+            nr.published_rules = lambda d: {1000: {"steam": "tether"}}
+            try:
+                r = nr.Root()
+                r.cgroot, r.state_dir = cg, os.path.join(t, "state")
+                r.move_procs()
+            finally:
+                nr.scan, nr.read_proc, nr.published_rules = saved
+            with open(os.path.join(cg, src, "cgroup.procs")) as f:
+                self.assertEqual(f.read(), "42")                              # put back
+            self.assertNotIn(42, r.homes)
+
+
 class Status(unittest.TestCase):
     def test_status_json(self):
         with tempfile.TemporaryDirectory() as t:
