@@ -1,0 +1,158 @@
+"""Integration test of the root part in an unprivileged user + network namespace (`unshare -Urn`): real `ip` rules
+and tables, the real nftables ruleset, a real socket of this process's cgroup getting the mark, the reroute through
+the uplink, masquerade, LAN routes kept, a tailnet route kept, and the fall back to the default route when the
+uplink goes away. Never touches the host network. Skipped when user namespaces or nft are not available.
+
+python3 -I -m unittest discover -s config/netroute/tests
+"""
+
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from test_netroute import load  # noqa: E402
+
+INSIDE = os.environ.get("NETROUTE_NETNS_INSIDE") == "1"
+
+
+def sh(*a):
+    subprocess.run(a, check=True, capture_output=True, text=True)
+
+
+def out(*a):
+    return subprocess.run(a, check=True, capture_output=True, text=True).stdout
+
+
+def own_cgroup():
+    with open("/proc/self/cgroup") as f:
+        for line in f:
+            if line.startswith("0::"):
+                return line[3:].strip().lstrip("/")
+    return ""
+
+
+def can_unshare():
+    if not shutil.which("unshare") or not shutil.which("nft") or not shutil.which("ip"):
+        return False
+    return subprocess.run(["unshare", "-Urn", "true"], capture_output=True).returncode == 0
+
+
+@unittest.skipIf(INSIDE, "outer runner only")
+class Outer(unittest.TestCase):
+    @unittest.skipUnless(can_unshare(), "no unprivileged user + net namespaces, or no nft / ip")
+    def test_in_namespace(self):
+        env = dict(os.environ, NETROUTE_NETNS_INSIDE="1")
+        p = subprocess.run(["unshare", "-Urn", sys.executable, "-I", os.path.abspath(__file__), "-v"],
+                           env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("OK (skipped=1)", p.stderr)      # every Inside test ran, only this outer one skipped
+        inside = [m for m in dir(Inside) if m.startswith("test_")]
+        self.assertEqual(p.stderr.count(" ... ok\n"), len(inside))
+
+
+@unittest.skipUnless(INSIDE, "runs inside the namespace")
+class Inside(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        sh("ip", "link", "set", "lo", "up")
+        # eth0 = LAN (main default), usb0 = tether, ts0 = a tailnet device with Tailscale's table 52 + rule 5270
+        for name, addr, gw in (("eth0", "192.0.2.10/24", "192.0.2.1"), ("usb0", "198.51.100.10/24", "198.51.100.1")):
+            sh("ip", "link", "add", name, "type", "dummy")
+            sh("ip", "link", "set", name, "up")
+            sh("ip", "addr", "add", addr, "dev", name)
+        sh("ip", "route", "add", "default", "via", "192.0.2.1", "dev", "eth0", "metric", "102")
+        sh("ip", "route", "add", "default", "via", "198.51.100.1", "dev", "usb0", "metric", "200")
+        sh("ip", "link", "add", "ts0", "type", "dummy")
+        sh("ip", "link", "set", "ts0", "up")
+        sh("ip", "addr", "add", "100.64.0.5/32", "dev", "ts0")  # privacy-ok: generic CGNAT test address
+        sh("ip", "route", "add", "100.64.0.0/10", "dev", "ts0", "table", "52")  # privacy-ok: the whole CGNAT range
+        sh("ip", "rule", "add", "priority", "5270", "lookup", "52")
+        sysfs = os.path.join(cls.tmp, "net")
+        for n in ("eth0", "usb0", "ts0", "lo"):
+            os.makedirs(os.path.join(sysfs, n))
+        conf = os.path.join(cls.tmp, "netroute.conf")
+        with open(conf, "w") as f:
+            f.write("eth0 lan\nusb0 tether\n")
+        os.environ.update({"NETROUTE_SYSFS_NET": sysfs, "NETROUTE_CONF": conf,
+                           "NETROUTE_STATE_DIR": os.path.join(cls.tmp, "state")})
+        cls.nr = load()
+        cls.cg = own_cgroup()
+        # this process's own cgroup stands in for the tether slice
+        level = cls.cg.count("/") + 1
+        cls.nr.CG_LEVEL = level
+        cls.nr.find_slices = lambda cgroot: [("tether", cls.cg, 1)]
+        cls.root = cls.nr.Root()
+        cls.root.sync_rules()
+        cls.root.sync_tables(force=True)
+        cls.root.sync_nft(force=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def route(self, dst, mark=None):
+        a = ["ip", "route", "get", dst] + (["mark", mark] if mark else [])
+        return out(*a)
+
+    def test_1_marked_uses_tether(self):
+        r = self.route("203.0.113.5", "0x02000000")
+        self.assertIn("dev usb0", r)
+        self.assertIn("dev eth0", self.route("203.0.113.5"))
+
+    def test_2_lan_and_tailnet_kept(self):
+        self.assertIn("dev eth0", self.route("192.0.2.50", "0x02000000"))
+        self.assertIn("dev ts0", self.route("100.100.1.1", "0x02000000"))  # privacy-ok: made-up tailnet address
+
+    def test_3_socket_in_cgroup_is_marked_and_masqueraded(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.sendto(b"x", ("203.0.113.5", 9))
+        s.close()
+        rules = out("nft", "list", "table", "inet", "netroute")
+        mark_line = [l for l in rules.splitlines() if "socket cgroupv2" in l][0]
+        masq_line = [l for l in rules.splitlines() if "masquerade" in l][0]
+        self.assertNotIn("packets 0 ", mark_line)
+        self.assertNotIn("packets 0 ", masq_line)
+
+    def test_3b_strict_rp_filter_passes_with_restored_mark(self):
+        for k in ("all", "usb0"):
+            with open("/proc/sys/net/ipv4/conf/%s/rp_filter" % k, "w") as f:
+                f.write("1")                                  # what ufw sets
+        with open("/proc/sys/net/ipv4/conf/all/src_valid_mark", "w") as f:
+            f.write("0")
+        self.root.sync_sysctl()
+        with open("/proc/sys/net/ipv4/conf/all/src_valid_mark") as f:
+            self.assertEqual(f.read().strip(), "1")
+        # a reply from the internet arriving on the tether: dropped without the mark, accepted with it
+        bad = subprocess.run(["ip", "route", "get", "198.51.100.10", "from", "203.0.113.5", "iif", "usb0"],
+                             capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("local 198.51.100.10", self.route_in("0x02000000"))
+        self.assertIn("ct mark & 0x0f000000 == 0x02000000", out("nft", "list", "chain", "inet", "netroute",
+                                                                 "prerouting"))
+
+    def route_in(self, mark):
+        return out("ip", "route", "get", "198.51.100.10", "from", "203.0.113.5", "iif", "usb0", "mark", mark)
+
+    def test_4_down_uplink_falls_back(self):
+        sh("ip", "route", "del", "default", "via", "198.51.100.1", "dev", "usb0")
+        sh("ip", "addr", "flush", "dev", "usb0")
+        self.root.sync_tables()
+        self.assertEqual(out("ip", "route", "show", "table", "1002").strip(), "")
+        self.assertIn("dev eth0", self.route("203.0.113.5", "0x02000000"))
+
+    def test_5_down_removes_everything(self):
+        self.root.down()
+        self.assertNotIn("netroute", out("nft", "list", "tables"))
+        self.assertNotIn("0xf000000", out("ip", "rule", "show"))
+        self.assertIn("lookup 52", out("ip", "rule", "show"))
+
+
+if __name__ == "__main__":
+    unittest.main()

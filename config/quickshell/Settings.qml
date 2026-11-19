@@ -36,6 +36,7 @@ FloatingWindow {
         { id: "deskclock", title: "Desktop clock", icon: Icons.clock, source: "SettingsDeskClock.qml" },
         { id: "tv", title: "TV", icon: Icons.tv, source: "SettingsTv.qml" },
         { id: "weather", title: "Weather", icon: Icons.weatherPartlyDay, source: "SettingsWeather.qml" },
+        { id: "netroutes", title: "Network routes", icon: Icons.sitemap, source: "SettingsNetRoutes.qml" },
         { id: "voice", title: "Voice", icon: Icons.mic, source: "SettingsVoice.qml" },
         { id: "diacritics", title: "Diacritics", icon: Icons.keyboard, source: "SettingsDiacritics.qml" }
     ]

@@ -1,0 +1,26 @@
+# Per-app uplinks (config/netroute, README there): routing tables per uplink, ip rules, the nftables table
+# `inet netroute` and the moves of the apps named in each user's rules into that user's uplink slice.
+# The program is a root-owned copy of config/netroute/bin/netroute (install.sh --system puts it there).
+[Unit]
+Description=Per-app uplinks (netroute)
+After=network-pre.target NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/netroute/netroute root-daemon
+# leaves no rule, route or nftables table behind (apps then use the default route)
+ExecStopPost=/usr/local/lib/netroute/netroute root-down
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=netroute
+RuntimeDirectoryMode=0755
+# homes.json (where moved apps came from) survives a restart of the daemon
+RuntimeDirectoryPreserve=yes
+Environment=NETROUTE_STATE_DIR=/run/netroute
+# Reads /run/user/UID/netroute/rules.json and /proc, writes cgroup.procs under /sys/fs/cgroup.
+ProtectSystem=strict
+ProtectHome=read-only
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+#!/bin/bash
+# netroute (config/netroute): a link came up, went down or got a new lease. Wake the daemon so it copies the
+# uplinks' routes into their tables now (it also polls every 2 s). $2 = the dispatcher action.
+case "$2" in
+  up | down | pre-down | dhcp4-change | dhcp6-change | reapply | connectivity-change) ;;
+  *) exit 0 ;;
+esac
+systemctl kill --kill-whom=main --signal=SIGUSR1 netroute.service >/dev/null 2>&1 || true
+exit 0
