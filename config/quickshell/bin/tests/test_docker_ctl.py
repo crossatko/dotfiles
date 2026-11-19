@@ -58,11 +58,21 @@ class DockerCtl(unittest.TestCase):
         os.environ["QS_DOCKER_BIN"] = self.fake
         os.environ["QS_DOCKER_SYSTEMCTL"] = os.path.join(self.tmp.name, "no-systemctl")   # skips the systemd check
         self.saved_host = os.environ.pop("DOCKER_HOST", None)
+        self.saved_ctx = os.environ.pop("DOCKER_CONTEXT", None)
+        self.saved_cfg = os.environ.get("DOCKER_CONFIG")
+        os.environ["DOCKER_CONFIG"] = self.tmp.name   # no config.json = the default context
         self.mod = load()
 
     def tearDown(self):
         os.environ.pop("QS_DOCKER_BIN", None)
         os.environ.pop("QS_DOCKER_SYSTEMCTL", None)
+        os.environ.pop("DOCKER_CONTEXT", None)
+        if self.saved_ctx is not None:
+            os.environ["DOCKER_CONTEXT"] = self.saved_ctx
+        if self.saved_cfg is None:
+            os.environ.pop("DOCKER_CONFIG", None)
+        else:
+            os.environ["DOCKER_CONFIG"] = self.saved_cfg
         if self.saved_host is not None:
             os.environ["DOCKER_HOST"] = self.saved_host
         self.tmp.cleanup()
@@ -202,6 +212,25 @@ class DockerCtl(unittest.TestCase):
         self.fake_systemctl("loaded", "inactive")
         os.environ["DOCKER_HOST"] = "tcp://192.0.2.10:2375"
         self.assertTrue(self.run_main("list")[1]["ok"])
+
+    def test_non_default_context_in_config_skips_the_check(self):
+        self.put("stdout.txt", LIST)
+        self.fake_systemctl("loaded", "inactive")
+        self.put("config.json", json.dumps({"currentContext": "rootless"}))
+        self.assertTrue(self.run_main("list")[1]["ok"])
+
+    def test_default_context_env_does_the_check(self):
+        self.fake_systemctl("loaded", "inactive")
+        self.put("config.json", json.dumps({"currentContext": "rootless"}))
+        os.environ["DOCKER_CONTEXT"] = "default"
+        code, out = self.run_main("list")
+        self.assertEqual((code, out["kind"]), (1, "daemon"))
+
+    def test_malformed_config_is_the_default_context(self):
+        self.fake_systemctl("loaded", "inactive")
+        self.put("config.json", "{not json")
+        code, out = self.run_main("list")
+        self.assertEqual((code, out["kind"]), (1, "daemon"))
 
     def test_unexpected_exception_still_answers_json(self):
         def boom():

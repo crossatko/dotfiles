@@ -70,12 +70,19 @@ Singleton {
     // ---- polling ----
     property bool again: false               // a refresh was asked while one ran: run once more (the first may predate an action)
     property var listSettle: []              // ids that were settling when the running poll started: its answer ends their busy mark
+    property bool listWaiting: false         // a list process started and its answer has not been handled yet
     property var settling: ({})              // id -> true: the action is done, its busy mark waits for the next list
+    // a new list starts only after the old one's answer was handled, so listSettle always belongs to the run that answers
     function refresh() {
-        if (listProc.running) { again = true; return }
+        if (listProc.running || listWaiting) { again = true; return }
         listSettle = Object.keys(settling)
+        listWaiting = true
         listProc.command = ["python3", "-I", script, "list"]
         listProc.running = true
+    }
+    function listDone() {
+        listWaiting = false
+        if (again && !listProc.running) { again = false; refresh() }
     }
     function settled() {
         if (listSettle.length === 0) return
@@ -107,14 +114,18 @@ Singleton {
                     docker.unavailable = d !== null && (d.kind === "missing" || d.kind === "daemon")
                 }
                 docker.settled()
+                docker.listDone()
             }
         }
-        onRunningChanged: if (!running && docker.again) { docker.again = false; docker.refresh() }
+        // the process is gone: if its stream never reports (it did not start), stop waiting for it
+        onRunningChanged: if (!running) { if (docker.listWaiting) listReap.restart(); else docker.listDone() }
     }
+    Timer { id: listReap; interval: 500; onTriggered: if (!listProc.running) docker.listDone() }
 
     // ---- actions and prunes (one at a time) ----
     property var queue: []                   // [{argv, id, kind}]
     property var current: null
+    property bool killed: false              // the watchdog killed a process whose stream has not reported yet: its output is stale
 
     function act(action, id) {
         if (busy[id]) return
@@ -130,7 +141,7 @@ Singleton {
     }
     function enqueue(job) { queue = queue.concat([job]); next() }
     function next() {
-        if (current !== null || jobProc.running || queue.length === 0) return   // the last job must be finished and its process gone
+        if (current !== null || jobProc.running || killed || queue.length === 0) return   // the last job must be finished, its process gone and its stream reported
         current = queue[0]
         queue = queue.slice(1)
         jobProc.command = ["python3", "-I", script].concat(current.argv)
@@ -165,6 +176,7 @@ Singleton {
         id: jobProc
         stdout: StdioCollector {
             onStreamFinished: {
+                if (docker.killed) { docker.killed = false; docker.next(); return }   // output of the killed job, not of the current one
                 let d = null
                 try { d = JSON.parse(text) } catch (e) {}
                 docker.finish(d, "docker-ctl gave no answer")
@@ -173,8 +185,8 @@ Singleton {
         // the process is gone: give the stream a moment to report, then finish without an answer
         onRunningChanged: if (!running) reap.restart()
     }
-    Timer { id: reap; interval: 500; onTriggered: if (!jobProc.running) { docker.finish(null, "docker-ctl exited without an answer"); docker.next() } }
-    Timer { id: watchdog; interval: 150000; onTriggered: { jobProc.running = false; docker.finish(null, "docker-ctl did not finish") } }
+    Timer { id: reap; interval: 500; onTriggered: if (!jobProc.running) { docker.killed = false; docker.finish(null, "docker-ctl exited without an answer"); docker.next() } }
+    Timer { id: watchdog; interval: 150000; onTriggered: { docker.killed = true; jobProc.running = false; docker.finish(null, "docker-ctl did not finish") } }
 
     IpcHandler {
         target: "docker"

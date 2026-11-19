@@ -55,10 +55,25 @@ def docker_bin():
     return path
 
 
+def docker_context():
+    """The active docker context name: DOCKER_CONTEXT, else currentContext of config.json, else "default"."""
+    ctx = os.environ.get("DOCKER_CONTEXT")
+    if ctx:
+        return ctx
+    base = os.environ.get("DOCKER_CONFIG") or os.path.expanduser("~/.docker")
+    try:
+        with open(os.path.join(base, "config.json")) as f:
+            cur = json.load(f).get("currentContext")
+    except (OSError, ValueError, AttributeError):
+        return "default"
+    return cur if isinstance(cur, str) and cur else "default"
+
+
 def service_down():
     """True when docker.service is installed but not running. Asking the daemon then would socket-activate it through
-    docker.socket, so we must not connect. Skipped with DOCKER_HOST set (remote / other daemon) or without systemd."""
-    if os.environ.get("DOCKER_HOST"):
+    docker.socket, so we must not connect. Skipped with DOCKER_HOST set (remote / other daemon), with a non-default docker
+    context (rootless, Docker Desktop, ssh: not the system docker.service) or without systemd."""
+    if os.environ.get("DOCKER_HOST") or docker_context() != "default":
         return False
     ctl = shutil.which(os.environ.get("QS_DOCKER_SYSTEMCTL") or "systemctl")
     if not ctl:
