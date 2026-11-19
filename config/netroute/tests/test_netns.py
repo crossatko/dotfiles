@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -115,7 +116,7 @@ class Inside(unittest.TestCase):
         s.sendto(b"x", ("203.0.113.5", 9))
         s.close()
         rules = out("nft", "list", "table", "inet", "netroute")
-        mark_line = [l for l in rules.splitlines() if "socket cgroupv2" in l][0]
+        mark_line = [l for l in rules.splitlines() if "socket cgroupv2" in l and "meta mark set" in l][0]
         masq_line = [l for l in rules.splitlines() if "masquerade" in l][0]
         self.assertNotIn("packets 0 ", mark_line)
         self.assertNotIn("packets 0 ", masq_line)
@@ -168,7 +169,57 @@ class Inside(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)                                 # unreachable, not another uplink
 
-    def test_3f_vpn_removes_rules_and_table(self):
+    def test_3f_settled_tables_are_not_rewritten(self):
+        if not self.nr.ipv6_enabled():
+            self.skipTest("no IPv6 in this namespace")
+        calls = []
+        real = self.root.ip
+        self.root.ip = lambda args: calls.append(args)
+        try:
+            self.root.sync_tables()
+            self.root.sync_tables()
+        finally:
+            self.root.ip = real
+        self.assertEqual(calls, [])                                          # the kernel shows `unreachable` on lo
+
+    def v6_connect(self, addr, timeout=1.5):
+        s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        t = time.monotonic()
+        try:
+            s.connect((addr, 80, 0, 0))
+            return "connected", time.monotonic() - t
+        except socket.timeout:
+            return "timeout", time.monotonic() - t        # the SYN was sent: not rejected
+        except OSError as e:
+            return e.errno, time.monotonic() - t
+        finally:
+            s.close()
+
+    def test_3g_v6_reject_is_fast_and_keeps_exemptions(self):
+        if not self.nr.ipv6_enabled():
+            self.skipTest("no IPv6 in this namespace")
+        sh("ip", "-6", "addr", "add", "2001:db8::10/64", "dev", "eth0", "nodad")
+        sh("ip", "-6", "route", "add", "default", "via", "2001:db8::1", "dev", "eth0")
+        sh("ip", "-6", "addr", "add", "fd00:1::10/64", "dev", "eth0", "nodad")           # a ULA LAN
+        sh("ip", "-6", "addr", "add", "fd7a:115c:a1e0::5/128", "dev", "ts0", "nodad")    # tailnet device
+        sh("ip", "-6", "route", "add", "fd7a:115c:a1e0::/48", "dev", "ts0", "table", "52")
+        sh("ip", "-6", "rule", "add", "priority", "5270", "lookup", "52")
+        sh("ip", "-6", "route", "add", "2001:db8:aaaa::/48", "dev", "eth0")             # a global LAN prefix in main
+        self.root.sync_rules()
+        self.root.sync_tables()
+        self.root.sync_nft()
+        self.assertIn("tether", self.root.v6_block)
+        self.assertIn("2001:db8:aaaa::/48", self.root.v6_direct)
+        why, secs = self.v6_connect("2001:db8:ffff::9")                      # global, only via the default route
+        self.assertEqual(why, 101, why)                                      # ENETUNREACH, not a 2 min hang
+        self.assertLess(secs, 2.0)                                           # (the first SYN's retransmit, 1 s)
+        for addr in ("fd7a:115c:a1e0::9", "fd00:1::9", "2001:db8:aaaa::9"):    # tailnet, ULA, global prefix in main
+            self.assertEqual(self.v6_connect(addr)[0], "timeout", addr)
+        self.assertIn("dev usb0", self.route("203.0.113.5", "0x02000000"))   # IPv4 over the slot still works
+        self.assertIn("socket cgroupv2", out("nft", "list", "chain", "inet", "netroute", "v6reject"))
+
+    def test_3h_vpn_removes_rules_and_table(self):
         sysfs = os.environ["NETROUTE_SYSFS_NET"]
         os.makedirs(os.path.join(sysfs, "wg0-mullvad"))
         try:

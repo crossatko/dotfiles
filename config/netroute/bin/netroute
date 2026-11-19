@@ -42,6 +42,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "root-daemon":
     # root_daemon() installs the real handler; its first tick runs anyway.
     signal.signal(signal.SIGUSR1, signal.SIG_IGN)
 
+import ipaddress  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -59,7 +60,8 @@ PRIO_LOCAL = 5300
 PRIO_TABLE = 5310
 TETHER_DRIVERS = {"rndis_host", "cdc_ether", "cdc_ncm", "ipheth", "cdc_mbim", "qmi_wwan"}
 NFT_TABLE = "netroute"
-READY_FILE = "ready"    # in the state dir: the daemon runs and handles SIGUSR1 (the NM dispatcher checks it)
+TAILSCALE_TABLE = 52    # Tailscale's routing table (rule 5270)
+READY_FILE = "ready"   # in the state dir: the daemon runs and handles SIGUSR1 (the NM dispatcher checks it)
 CG_LEVEL = 5            # user.slice / user-UID.slice / user@UID.service / netroute.slice / netroute-ID.slice
 APP_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
 # Never a rule: these are ancestors of (nearly) every app, so a rule would pull the whole session onto one uplink.
@@ -290,13 +292,16 @@ def route_sig_args(a):
     if a[0] == "unreachable":
         typ, a = "unreachable", a[1:]
     kv = {a[i]: a[i + 1] for i in range(1, len(a) - 1) if a[i] in ("via", "dev", "metric")}
-    return (typ, a[0], kv.get("via"), kv.get("dev"), kv.get("metric"))
+    # the kernel reports `unreachable` routes with dev lo (we give none): only unicast routes compare the device
+    return (typ, a[0], kv.get("via"), kv.get("dev") if typ == "unicast" else None, kv.get("metric"))
 
 
 def route_sig_json(r):
     """One `ip -j route show table N` entry -> the same tuple."""
     m = r.get("metric")
-    return (r.get("type", "unicast"), r.get("dst"), r.get("gateway"), r.get("dev"), None if m is None else str(m))
+    typ = r.get("type", "unicast")
+    return (typ, r.get("dst"), r.get("gateway"), r.get("dev") if typ == "unicast" else None,
+            None if m is None else str(m))
 
 
 def tables_match(kernel, routes):
@@ -419,12 +424,50 @@ def find_slices(cgroot):
     return out
 
 
-def render_nft(slices):
+def v6_direct_prefixes(main6, tailscale6):
+    """IPv6 prefixes (as text) that our slot rules do not send into a slot table: the specific routes of main (rule
+    5300, suppress_prefixlength 0) and Tailscale's table 52 (rule 5270). Validated: they go into an nft ruleset."""
+    out = set()
+    for r in list(main6) + list(tailscale6):
+        dst = r.get("dst")
+        if not dst or dst == "default" or r.get("type", "unicast") != "unicast":
+            continue
+        try:
+            net = ipaddress.ip_network(dst, strict=False)
+        except ValueError:
+            continue
+        if net.version == 6 and net.prefixlen > 0:
+            out.add(str(net))
+    return sorted(out)
+
+
+def render_nft(slices, v6_block=(), v6_direct=()):
+    """The ruleset text. `v6_block`: slot ids whose IPv6 table ends in `unreachable default`. A routed app's IPv6 to a
+    global address (2000::/3) outside `v6_direct` fails at once there (icmpv6 no-route): the packet is only dropped
+    after connect() chose its route unmarked, so TCP would hang for minutes; the app falls back to IPv4. The filter
+    hook (-200) runs before the mangle reroute. (`fib daddr type` / `oif missing` cannot tell: nft reports such a
+    route as unicast, and `oif` is not available in the output hook.)"""
     marks = ", ".join("0x%08x" % mark_of(i) for i in SLOTS)
     lines = [
         "table inet %s" % NFT_TABLE,
         "delete table inet %s" % NFT_TABLE,
         "table inet %s {" % NFT_TABLE,
+        "\tset v6_direct {",
+        "\t\ttype ipv6_addr; flags interval; auto-merge;",
+    ]
+    if v6_direct:
+        lines.append("\t\telements = { %s }" % ", ".join(v6_direct))
+    lines += [
+        "\t}",
+        "\tchain v6reject {",
+        "\t\ttype filter hook output priority -200; policy accept;",
+    ]
+    for id_, rel, _ in slices:
+        if id_ in v6_block:
+            lines.append('\t\tsocket cgroupv2 level %d "%s" meta nfproto ipv6 ip6 daddr 2000::/3 '
+                         "ip6 daddr != @v6_direct counter reject with icmpv6 no-route" % (CG_LEVEL, rel))
+    lines += [
+        "\t}",
         "\tchain output {",
         "\t\ttype route hook output priority mangle; policy accept;",
     ]
@@ -616,6 +659,9 @@ class Root:
         self.state_dir = env("NETROUTE_STATE_DIR", "/run/netroute")
         self.applied_tables = {}
         self.nft_sig = None
+        self.nft_key = None
+        self.v6_block = ()      # slot ids whose IPv6 table is `unreachable default`
+        self.v6_direct = ()     # IPv6 prefixes that bypass the slot tables (main's specific routes, table 52)
         self.vpn = False
         self.homes = {}        # pid -> rel cgroup it came from
         self.app_homes = {}     # (uid, app) -> first home seen
@@ -643,8 +689,11 @@ class Root:
         a device's routes from every table when it loses its last address (link flap, same lease after reconnect)."""
         self.uplinks = detect_uplinks()
         fams = families()
-        want = desired_tables(self.uplinks, ip_json("-4", "route", "show", "table", "main"),
-                              ip_json("-6", "route", "show", "table", "main") if "6" in fams else [])
+        main6 = ip_json("-6", "route", "show", "table", "main") if "6" in fams else []
+        want = desired_tables(self.uplinks, ip_json("-4", "route", "show", "table", "main"), main6)
+        self.v6_block = tuple(i for i in SLOTS if UNREACHABLE_V6 in want[table_of(i)]["6"]) if "6" in fams else ()
+        self.v6_direct = tuple(v6_direct_prefixes(
+            main6, ip_json("-6", "route", "show", "table", str(TAILSCALE_TABLE)) if self.v6_block else []))
         for table, per_fam in want.items():
             for fam, routes in per_fam.items():
                 if fam not in fams:
@@ -665,19 +714,20 @@ class Root:
             # our ct mark bits would change the connection mark Mullvad's firewall matches: no table while it is up
             if self.nft_sig is not None or force or self.nft_present():
                 run([prog("nft"), "delete", "table", "inet", NFT_TABLE])
-            self.nft_sig = None
+            self.nft_sig = self.nft_key = None
             return
         slices = find_slices(self.cgroot)
         sig = tuple(slices)
-        # reload when the slices changed, or when the table is gone (someone flushed the ruleset)
-        if not force and sig == self.nft_sig and self.nft_present():
+        key = (sig, self.v6_block, self.v6_direct)
+        # reload when the slices or the IPv6 reject inputs changed, or when the table is gone (ruleset flushed)
+        if not force and key == self.nft_key and self.nft_present():
             return
-        rc, _, err = run([prog("nft"), "-f", "-"], input_=render_nft(slices))
+        rc, _, err = run([prog("nft"), "-f", "-"], input_=render_nft(slices, self.v6_block, self.v6_direct))
         if rc != 0:
             log("nft load failed:", err.strip())
-            self.nft_sig = None
+            self.nft_sig = self.nft_key = None
             return
-        self.nft_sig = sig
+        self.nft_sig, self.nft_key = sig, key
 
     def load_homes(self):
         """homes.json in the state dir: where each moved process came from, kept over a daemon restart."""
@@ -966,7 +1016,7 @@ def status():
         parts = key.split("/")
         if len(parts) == 3 and parts[0] == str(os.getuid()):
             moved[parts[2]] = moved.get(parts[2], 0) + count
-    return {"uplinks": out, "rules": rules, "root": root_ok, "moved": moved}
+    return {"uplinks": out, "rules": rules, "root": root_ok, "moved": moved, "vpn": root_ok and bool(state.get("vpn"))}
 
 
 def main(argv):

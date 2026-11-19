@@ -10,7 +10,7 @@ import "launcher/js/NetRoute.js" as NR
 // The user daemon (netroute-user.service, started here while a rule exists; QS_NETROUTE_START = a sh -c command
 // instead) reads the file every 2 s and hands the rules to the root daemon, which moves the apps.
 // `status` = `netroute status` (QS_NETROUTE_BIN overrides the program): {uplinks: [{id, kind, iface, state, default,
-// connection, table}], rules, root (the root part runs), moved: {app: processes}}; refreshed every 3 s while
+// connection, table}], rules, root (the root part runs), vpn (paused: a Mullvad tunnel is up), moved: {app: processes}}; refreshed every 3 s while
 // `watchers` > 0 (the Settings page counts itself in).
 //   qs ipc call netroute get | set <app> <uplink> | unset <app> | status
 Singleton {
@@ -26,7 +26,7 @@ Singleton {
 
     property var rules: ({})
     readonly property var apps: Object.keys(rules).sort()
-    property var status: ({ uplinks: [], rules: {}, root: false, moved: {} })
+    property var status: ({ uplinks: [], rules: {}, root: false, moved: {}, vpn: false })
     property bool statusOk: false            // the program ran and answered (false: not installed / failed)
     property int watchers: 0
     readonly property bool changed: apps.length > 0

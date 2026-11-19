@@ -318,6 +318,23 @@ class Hardening(unittest.TestCase):
         self.assertFalse(nr.tables_match([], want))
         self.assertTrue(nr.tables_match([], []))
 
+    def test_unreachable_route_matches_kernel_json(self):
+        kernel = [{"type": "unreachable", "dst": "default", "dev": "lo", "metric": 4096, "flags": [], "pref": "medium"}]
+        self.assertTrue(nr.tables_match(kernel, [nr.UNREACHABLE_V6]))
+
+    def test_v6_reject_rules(self):
+        direct = nr.v6_direct_prefixes(
+            [{"dst": "default", "gateway": "fe80::1", "dev": "eth0"}, {"dst": "2001:db8:aaaa::/48", "dev": "eth0"},
+             {"dst": "fe80::/64", "dev": "eth0"}, {"dst": "bad", "dev": "x"}, {"dst": "2001:db8::5", "dev": "x"}],
+            [{"dst": "fd7a:115c:a1e0::/48", "dev": "ts0"}])
+        self.assertEqual(direct, ["2001:db8::5/128", "2001:db8:aaaa::/48", "fd7a:115c:a1e0::/48", "fe80::/64"])
+        rel = nr.slice_rel(1000, "tether")
+        text = nr.render_nft([("tether", rel, 1), ("lan", nr.slice_rel(1000, "lan"), 2)], ("tether",), direct)
+        self.assertIn("elements = { 2001:db8::5/128,", text)
+        self.assertEqual(text.count("reject with icmpv6 no-route"), 1)        # only the slot with a v6 block
+        self.assertIn("hook output priority -200", text)
+        self.assertNotIn("no-route", nr.render_nft([("tether", rel, 1)]))
+
     def test_vpn_and_ipv6_detection(self):
         with tempfile.TemporaryDirectory() as t:
             sysfs = os.path.join(t, "net")
@@ -387,7 +404,7 @@ class Status(unittest.TestCase):
             state = os.path.join(t, "state")
             import time
             write(os.path.join(state, "state.json"), json.dumps({"time": int(time.time()),
-                  "moved": {"%d/tether/steam" % os.getuid(): 3, "1/lan/x": 1}}))
+                  "vpn": True, "moved": {"%d/tether/steam" % os.getuid(): 3, "1/lan/x": 1}}))
             old = dict(os.environ)
             os.environ.update({"NETROUTE_SYSFS_NET": sysfs, "NETROUTE_IP": os.path.join(fakebin, "ip"),
                                "NETROUTE_NMCLI": os.path.join(fakebin, "nmcli"), "NETROUTE_RULES_FILE": rules,
@@ -405,6 +422,7 @@ class Status(unittest.TestCase):
             self.assertEqual(ups["tether"]["connection"], "Phone: USB")
             self.assertEqual(ups["wifi"]["state"], "nolink")
             self.assertTrue(s["root"])
+            self.assertIs(s["vpn"], True)
             self.assertEqual(s["moved"], {"steam": 3})
             self.assertEqual(s["rules"], {"steam": "tether", "brave": "wifi"})
 

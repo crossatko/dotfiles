@@ -86,7 +86,10 @@ Running apps stay in their app cgroups until they exit; without the nft table th
   (DNS over HTTPS in the browser) resolves over its uplink.
 - **IPv6:** routed like IPv4 when the uplink has an IPv6 default route. An uplink with IPv4 but no IPv6 default route
   gets `unreachable default` in its IPv6 table, so IPv6 never leaves over another uplink and the app falls back to
-  IPv4 over the chosen uplink (Happy Eyeballs). A down uplink has empty tables and falls back to the main default
+  IPv4 over the chosen uplink (Happy Eyeballs). Because connect() would hang on that route (the packet is only
+  dropped after the route was chosen), an nft filter chain (priority -200) rejects a routed app's IPv6 to global
+  addresses (2000::/3) at once, except for prefixes that main's specific routes (rule 5300) or Tailscale's table 52
+  serve; link-local, ULA and multicast are never touched. A down uplink has empty tables and falls back to the main default
   route. When IPv6 is disabled in the kernel, the daemon skips IPv6 altogether. There is no IPv6 reverse-path
   filter to relax.
 - **Inbound connections:** a connection that comes in on another uplink to a routed app (a game server, `ssh` into
@@ -95,8 +98,9 @@ Running apps stay in their app cgroups until they exit; without the nft table th
   through `tailscale0`. With an exit node, table 52 holds a default route and wins: every app uses the exit node.
 - **Mullvad:** while a Mullvad tunnel interface exists (a name containing `mullvad`, such as `wg0-mullvad`), the
   daemon removes its ip rules and the nftables table, and puts them back when the tunnel is gone. Apps then follow
-  the VPN: Mullvad's rules come before 5300 and its firewall rejects traffic outside the tunnel, so a routed app
-  would go offline. Routing apps around the VPN is not supported. Other VPNs that add rules before 5300 (or more
+  the VPN. Mullvad's own rules come later than ours (32764 / 32765), so ours would win, but its firewall rejects
+  traffic that leaves outside the tunnel, so a routed app would go offline. Routing apps around the VPN is not
+  supported. The Settings page shows a notice while this pause is active. Other VPNs that add rules before 5300 (or more
   specific routes than `/0` in main, such as `0.0.0.0/1`) also win over the app's uplink.
 - **Apps started by a user service** (`*.service`) are not moved; start them from the launcher or Hyprland instead.
 - **Docker:** containers are not part of an app's cgroup (dockerd starts them), so they keep the default route. The

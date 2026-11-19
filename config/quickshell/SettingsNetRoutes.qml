@@ -34,6 +34,15 @@ Item {
             Label { text: "./install.sh --system"; color: Theme.fg; font.pixelSize: Theme.fontSmall }
         }
         Notice {
+            objectName: "netroute-vpn"
+            visible: NetRoute.statusOk && NetRoute.status.root && !!NetRoute.status.vpn
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "Paused while Mullvad is connected: all apps use the VPN"
+            }
+        }
+        Notice {
             objectName: "netroute-missing"
             visible: !NetRoute.statusOk
             danger: true
