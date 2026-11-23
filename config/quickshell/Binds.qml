@@ -23,7 +23,7 @@ QtObject {
     }
 
     // modmask bits: SHIFT 1, CAPS 2, CTRL 4, ALT 8, MOD2 (Num) 16, MOD3 32, SUPER 64, MOD5 128
-    readonly property var modNames: [[64, "Super"], [4, "Ctrl"], [8, "Alt"], [1, "Shift"], [2, "Caps"], [16, "Num"], [32, "Mod3"], [128, "Mod5"]]
+    readonly property var modNames: [[64, "Super"], [4, "Ctrl"], [8, "Alt"], [1, "Shift"], [2, "Caps"], [16, "Num"], [32, "Mod3"], [128, "RAlt"]]
     function modList(mask) { return modNames.filter(m => (mask & m[0]) !== 0).map(m => m[1]) }
 
     function keyLabel(k) {

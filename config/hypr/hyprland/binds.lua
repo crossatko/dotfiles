@@ -6,7 +6,7 @@ local switch_workspace = require("scripts.switch-workspace")
 local side_pin = require("scripts.side-pin")
 
 local mod = "SUPER"
-local alt = "ALT"
+local alt = "MOD5" -- right Alt only (input.lua maps it to AltGr); left Alt goes to apps
 
 local exec = hl.dsp.exec_cmd
 
@@ -83,6 +83,23 @@ for key, dir in pairs(directions) do
 		focus_direction(dir)
 	end)
 	bind({ mod, alt, key }, "Move window " .. dir, hl.dsp.window.move({ direction = dir, group_aware = true }))
+end
+
+-- right Alt + h/j/k/l (and + SHIFT) reach herdr-app as Alt + key: right Alt is AltGr (MOD5) now, which the app
+-- does not read as Alt. Other windows get the keys unchanged.
+for key, _ in pairs(directions) do
+	for _, shift in ipairs({ false, true }) do
+		local keys = shift and { alt, "SHIFT", key } or { alt, key }
+		bind(keys, "herdr-app: Alt + " .. (shift and "SHIFT + " or "") .. key, function()
+			local w = hl.get_active_window()
+			local herdr = w and w.class == "herdr-app"
+			local mods = herdr and "ALT" or "MOD5"
+			if shift then
+				mods = mods .. " SHIFT"
+			end
+			hl.dispatch(hl.dsp.send_shortcut({ mods = mods, key = key, window = w and ("address:" .. w.address) or nil }))
+		end)
+	end
 end
 
 local res_step = 20
