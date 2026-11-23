@@ -8,6 +8,6 @@ return {
 	discord = "discord",
 	signal = "flatpak run org.signal.Signal",
 	mail = "geary",
-	filemanager = "nautilus --new-window",
+	filemanager = "flea --gui",
 	jellyfin = "flatpak run org.jellyfin.JellyfinDesktop",
 }
