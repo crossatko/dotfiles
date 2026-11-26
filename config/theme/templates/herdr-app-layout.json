@@ -181,9 +181,9 @@
   },
   "titlebar": "none",
   "theme": "wall",
-  "font": "Paper Mono",
+  "font": "{{mono_font}}",
   "font_size": 16.7,
-  "ui_font": "Paper Mono",
+  "ui_font": "{{font}}",
   "terminal_opacity": 1,
   "colors": {
     "accent": "{{accent}}",

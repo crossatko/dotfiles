@@ -980,6 +980,36 @@ stage_links() {
     rm -rf "$otmp"
   fi
 
+  # Helix Mono (OFL, optional pick in Settings > Look > Type): pinned GitHub release, checked against its sha256, TTFs only.
+  log "Helix Mono font"
+  local hdir="$HOME/.local/share/fonts/helix-mono" hver=1.0 htmp
+  local hsum=f163b110b1d9fd87fcf5fed69fd20491b8b46170bffd93d4e1db0df5548fdb80
+  local hurl="https://github.com/HelixDB/helix-mono/releases/download/v$hver/HelixMono-$hver.zip"
+  if [ -f "$hdir/HelixMono-Regular.ttf" ] && [ -f "$hdir/OFL.txt" ] && [ "$(cat "$hdir/.version" 2>/dev/null)" = "$hver" ]; then
+    echo "    ok      $hdir ($hver)"
+  elif [ "$DRY" = 1 ]; then
+    changed
+    echo "    [dry-run] fetch $hurl -> $hdir"
+  elif ! command -v unzip >/dev/null 2>&1; then
+    warn "unzip not found: install it, then re-run --only links (Helix Mono is a font choice in Settings)"
+  else
+    changed
+    htmp="$(mktemp -d)"
+    if curl -fsSL --proto '=https' --max-time 120 -o "$htmp/helix.zip" "$hurl" \
+      && [ "$(sha256sum "$htmp/helix.zip" | cut -d' ' -f1)" = "$hsum" ] \
+      && unzip -q -j "$htmp/helix.zip" "HelixMono/ttf/*.ttf" "HelixMono/OFL.txt" -d "$htmp/out"; then
+      mkdir -p "$hdir"
+      cp "$htmp"/out/* "$hdir/"
+      local hf
+      for hf in "$hdir"/*.ttf; do [ -e "$htmp/out/${hf##*/}" ] || rm -f "$hf"; done
+      echo "$hver" > "$hdir/.version"
+      FONTS_DIRTY=1
+    else
+      warn "could not fetch Helix Mono $hver (download or checksum failed); skipped"
+    fi
+    rm -rf "$htmp"
+  fi
+
   log "Scripts, launcher, portals, units"
   local s
   for s in "$CONFIG_DIR"/nautilus/scripts/*; do
@@ -1319,7 +1349,7 @@ if stage_on links || stage_on packages || stage_on repos; then
 
 Manual steps (not automated):
   - Hyprland fork (glass compositing; battlestation only): build/install from the fork repo. Stock `hyprland` works elsewhere.
-  - The Paper Mono font into ~/.local/share/fonts/ (the Vadivam icon font is fetched from npm and Obel Mono from its site by the links stage).
+  - The Paper Mono font into ~/.local/share/fonts/ (the Vadivam icon font is fetched from npm, Obel Mono from its site and Helix Mono from GitHub by the links stage).
   - omacal is built by the packages stage from the author's pinned PKGBUILD (skip: INSTALL_SKIP=omacal). It stores its Google sign-in in the Secret
     Service: gnome-keyring is installed, but a keyring must be unlocked/created in your session (Seahorse or first sign-in prompt).
   - Sign in: 1Password, Mullvad, `sudo tailscale up`, `jellyfin-qs login`, Brave/Firefox profiles.

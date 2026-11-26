@@ -529,6 +529,9 @@ exit 0
     render_fonts('{"ui": "Obel Mono", "mono": "Obel Mono"}')
     fl2 = log.read_text().splitlines()[n0 + len(fl):]
     c_check("fonts: an unchanged pick reloads no terminal", not any(l.startswith("pkill") for l in fl2), str(fl2))
+    import json
+    hd = json.loads((out / "herdr-app-layout.json").read_text())
+    c_check("fonts: herdr-app layout carries the chosen families", hd["font"] == "Obel Mono" and hd["ui_font"] == "Obel Mono", str(hd.get("font")))
     c_check("fonts: terminals carry the chosen family", 'font-family = "Obel Mono"' in g and 'family="Obel Mono"' in k and 'family = "Obel Mono"' in al, g + k + al)
     c_check("fonts: ghostty list is reset first", g.index('font-family = ""') < g.index('font-family = "Obel Mono"'))
     c_check("fonts: hyprlock / hyprtoolkit variables", "$ui_font = Obel Mono" in hl and "$mono_font = Obel Mono" in ht)
@@ -573,7 +576,8 @@ def herdr_app_problems(pal, mode):
     import json
     extra = {"herdr_edge": theme.mix(pal["bg"], pal["overlay"], 0.5), "herdr_hover": theme.mix(pal["bg_alt"], pal["fg"], 0.10),
              "herdr_selected": theme.mix(pal["bg_alt"], pal["accent"], 0.18), "herdr_input": theme.mix(pal["bg"], pal["fg"], 0.06),
-             "herdr_selection": theme.mix(pal["bg"], pal["accent"], 0.32), **theme.mode_extras(pal, mode)}
+             "herdr_selection": theme.mix(pal["bg"], pal["accent"], 0.32), "font": "Paper Mono", "mono_font": "Paper Mono",
+             **theme.mode_extras(pal, mode)}
     bad = []
     for name in ("herdr-app-theme.json", "herdr-app-layout.json"):
         text = theme.render((theme.ROOT / "templates" / name).read_text(), pal, extra)

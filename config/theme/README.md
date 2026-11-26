@@ -362,7 +362,8 @@ snapshot, `vp_start` / `vp_ipc` / `vp_stop` and the mpv options in theme.py.
   `quickshell/fonts.json` (state dir, `QS_FONTS_FILE`), which `load_cfg` puts over them (an unsafe or no longer installed family is
   ignored), then `theme.py fonts` re-renders and reloads only the apps whose font files changed (terminals). UI font: `{{font}}` (hyprlock / hyprtoolkit `$ui_font`), Qt / KDE / GTK via
   `apply_fonts`. Terminal font: `{{mono_font}}` in `ghostty-font`, `kitty-font.conf`, `alacritty-font.toml` (included by the
-  terminals' own configs after their font lines), hyprtoolkit `$mono_font`, the Qt / GTK monospace entries.
+  terminals' own configs after their font lines), hyprtoolkit `$mono_font`, the Qt / GTK monospace entries. herdr-app
+  `herdr-app-layout.json`: `font` = `{{mono_font}}`, `ui_font` = `{{font}}`.
 
 ## GTK / Brave dialogs / Oxygen cleanup
 * Chromium's Open/Save dialogs ignore `gtk-3.0/settings.ini` and user CSS, but obey `GTK_THEME`. GTK's compiled
