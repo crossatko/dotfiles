@@ -180,21 +180,20 @@ config/aerospace karabiner swiftbar  macOS only
   motion rules, how to add a bar widget / popup / setting). Rules of thumb: `Theme` tokens only (a content cap is a named property),
   `Icons.<name>` for every glyph, shared parts (`ListRow`, `Btn`, `EmptyState`, ...) instead of inline re-draws, one ink at rest and
   accent only for on / selected / open. A new shared file needs a qmldir entry and a shell restart.
-- **Settings** (`Settings.qml`, `allPages`: `look` Look & feel = `SettingsLook.qml` (Colour mode; Glass / Motion / Shape presets with previews; folds
-  `GlassAdvanced` / `MotionAdvanced` / `ShapeAdvanced` = the former Glass / Animations / Appearance pages, whose ids redirect there), `monitors`, `wallpaper`,
+- **Settings** (`Settings.qml`, `allPages`: `look` Look & feel = `SettingsLook.qml` (Colour mode; Blur; Motion / Shape presets with previews; folds
+  `MotionAdvanced` / `ShapeAdvanced` = the former Animations / Appearance pages; the old ids incl. `glass` redirect there), `monitors`, `wallpaper`,
   `bar`, `lock`, `deskclock`, `tv`, `weather`, `voice`). Page pattern: title only, no intro; the 1-3 primary choices first (`PresetCards` = visual cards with a live preview Component and a
   tick, `ChoiceRow` = `Segmented` + `CustomTag` + a <= 5-word `hint` + `InfoTip`), then one `AdvancedFold` ("Customise…", `detail` = a short badge such as
   "3 changed") holding every detailed row (`PrefSlider` / `PrefToggle` / `PrefSwitch` / `GlassOptRow`), then `PageReset`. Words: labels, value badges, an
   `InfoTip` (hover tooltip; lock / warning glyph for a disabled or unavailable thing) for the rare technical note; never sentences or footnotes. Presets =
-  named value sets in `Presets.qml` (glass, motion, shape, bar look, lock layout / size / backdrop, morph, desk clock size): `<area>Current` says which
+  named value sets in `Presets.qml` (motion, shape, bar look, lock layout / size / backdrop, morph, desk clock size): `<area>Current` says which
   set the saved values equal within a tolerance, else "custom" (nothing is migrated; Custom keeps the saved values until a preset is picked; a slider in the
   fold turns the choice into Custom), `apply<Area>()` writes through the stores' own setters. Adding a setting: a primary choice only when it is a clear
-  few-way decision with a preview, otherwise a row inside the fold; a new preset = one table entry. Previews: `GlassSample` (a sketch; the Settings window
-  itself is the real compositor glass), `MotionDemo`, `ShapeDemo`, `BarLookSample`, `LockSketch`, `LockPreview`, `DeskClockPreview`, `GridPick` (3x3
+  few-way decision with a preview, otherwise a row inside the fold; a new preset = one table entry. Previews: `MotionDemo`, `ShapeDemo`, `BarLookSample`, `LockSketch`, `LockPreview`, `DeskClockPreview`, `GridPick` (3x3
   position). Test hooks: `qs ipc call settingsui locate <objectName> | reveal <objectName> | scroll <y> | grab <png under /tmp> | size <w> <h> | fold <objectName> 1|0 | showAt <objectName> <y>` (`grab` = the card's own
-  full-size rendering without the compositor glass: nested outputs are often too small for grim). Caveats: a light-mode glass set that differs from the
-  dark one shows Custom in light mode (the saved light set has clarity 0, the Liquid preset 0.247); the 760 px minimum window fits the folds only with
-  elided section details; older comments / notes saying "Settings > Glass / Animations / Appearance" mean the Look & feel folds.
+  full-size rendering without the compositor glass: nested outputs are often too small for grim). Caveats: the 760 px minimum window fits the folds only with
+  elided section details; older comments / notes saying "Settings > Animations / Appearance" mean the Look & feel folds. The shell glass
+  values ("Settings > Glass" in older comments) have no UI any more: glass.json via `qs ipc call glasstune set|get|reset|dump` (`tint_from_bg`: edit the file).
 - **Lock screen** (replaces hyprlock; `Lock.qml` service + `LockView/LockClock/LockField/LockDots/LockVideo/LockReveal.qml`, glass in
   `GlassShape/GlassText/GlassBead.qml`, `qs ipc call lock lock|locked|secure|status`; `status` lists per screen the still's file name and, while locked, the clip, `videoReady`
   and what the surface shows: still / video / none): an ext-session-lock inside the main shell. Callers go

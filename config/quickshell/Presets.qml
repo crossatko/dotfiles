@@ -4,7 +4,7 @@ import Quickshell
 
 // The named value sets behind every primary choice in Settings (Look & feel, Bar, Lock screen, Desktop clock) and
 // the one rule that keeps them honest: a preset is only a NAME for a set of values in the existing stores
-// (GlassTuneCtl / glass.json, Motion / animations.json, Appearance / appearance.json, BarConfig / bars.json,
+// (Motion / animations.json, Appearance / appearance.json, BarConfig / bars.json,
 // LockPrefs / lock.json, DeskClockPrefs / deskclock.json). Nothing is migrated: `<area>Current` says which preset the
 // saved values equal (within a tolerance), else "custom", and the page then shows a Custom tag / card and keeps the
 // values exactly as they are until the user picks a preset. `apply<Area>(id)` writes the set through the store's own
@@ -15,43 +15,6 @@ Singleton {
     id: ps
 
     function near(a, b, tol) { return Math.abs(a - b) <= tol }
-
-    // ---- Glass style (GlassTuneCtl: the glass keys, same values for light and dark; the tint is the dark
-    // mode's, light mode keeps "from the theme background" with the preset's absorption) ----
-    readonly property var glass: [
-        { id: "clear",   name: "Clear",   // = GlassTuneCtl's defaults
-          v: { refraction: 28, bulb: 48, depth: 1, edge_curve: 1, aberration: 0.05, light_angle: 135, specular_intensity: 1, specular_power: 48, sheen: 0.14, clarity: 1, frost: 3, darkening: 0.35, saturation: 1.25 }, tint: 0x14EEF5FF },
-        { id: "frosted", name: "Frosted",
-          v: { refraction: 14, bulb: 48, depth: 0.6, edge_curve: 1, aberration: 0.02, light_angle: 135, specular_intensity: 0.6, specular_power: 48, sheen: 0.2, clarity: 0.55, frost: 10, darkening: 0.4, saturation: 1.1 }, tint: 0x30EEF5FF },
-        { id: "smoked",  name: "Smoked",
-          v: { refraction: 24, bulb: 48, depth: 0.8, edge_curve: 1, aberration: 0.03, light_angle: 135, specular_intensity: 0.5, specular_power: 48, sheen: 0.08, clarity: 0.9, frost: 2, darkening: 0.6, saturation: 0.9 }, tint: 0x60000000 },
-        { id: "liquid",  name: "Liquid",
-          v: { refraction: 48, bulb: 40.05, depth: 1, edge_curve: 1.005, aberration: 0.0501, light_angle: 137.4, specular_intensity: 0.015, specular_power: 32.1, sheen: 0, clarity: 0.247, frost: 0, darkening: 0, saturation: 1.902 }, tint: 0xFA000000 }
-    ]
-    function glassMatches(p, values) {
-        for (const k of Object.keys(p.v)) {
-            const o = GlassTuneCtl.spec(k)
-            if (!o || values[k] === undefined) return false
-            if (!near(values[k], p.v[k], 0.015 * (o.max - o.min))) return false
-        }
-        return true
-    }
-    readonly property string glassCurrent: { const v = GlassTuneCtl.values; const p = glass.find(p => glassMatches(p, v)); return p ? p.id : "custom" }
-    function applyGlass(id) {
-        const p = glass.find(p => p.id === id)
-        if (!p) return false
-        for (const k of Object.keys(p.v)) GlassTuneCtl.set(k, p.v[k])
-        if (GlassTuneCtl.loadedMode === "light") {
-            // keep the theme colour, take the preset's absorption
-            const cur = Math.round(GlassTuneCtl.values.tint) >>> 0
-            GlassTuneCtl.set("tint", (((p.tint >>> 24) & 255) * 16777216 + (cur & 0xFFFFFF)) >>> 0)
-            GlassTuneCtl.setTintFromBg(true)
-        } else {
-            GlassTuneCtl.set("tint", p.tint)
-            if (GlassTuneCtl.tintFromBgSet !== undefined) GlassTuneCtl.setTintFromBg(false)
-        }
-        return true
-    }
 
     // ---- Motion (Motion: popups + Hyprland; a preset clears the per-category overrides too) ----
     readonly property var motion: [

@@ -6,10 +6,9 @@ import Quickshell
 
 // Settings -> Look & feel: how the shell looks and moves, as a few named choices (Presets.qml) with live previews and
 // almost no words: colour mode (theme.py mode: dark / light from the same wallpaper) and accent source (theme.py accent:
-// a standout detail or the dominant colour), glass style (GlassTuneCtl /
-// glass.json: the Settings window itself shows the result), motion (Motion / animations.json: popup replay), shape
+// a standout detail or the dominant colour), blur (BlurSection), motion (Motion / animations.json: popup replay), shape
 // (Appearance / appearance.json: a scaled desktop), type (Fonts / fonts.json: the UI and the terminal font). Each section's Customise… fold holds the detailed controls that
-// were the old Glass / Animations / Appearance pages (GlassAdvanced, MotionAdvanced, ShapeAdvanced); a tweak there
+// were the old Animations / Appearance pages (MotionAdvanced, ShapeAdvanced); a tweak there
 // turns the choice into Custom (the saved values stay), a preset click puts a named set back. Old page ids
 // appearance / animations / glass open this page (Settings.qml).
 Item {
@@ -17,8 +16,8 @@ Item {
     implicitHeight: col.implicitHeight
 
     readonly property int titleW: 120
-    readonly property bool dragging: glassAdv.dragging || blurSec.dragging || motionAdv.dragging || shapeAdv.dragging
-    // the wallpaper behind this window (the monitor Settings is on): what the previews draw their glass / desktop on
+    readonly property bool dragging: blurSec.dragging || motionAdv.dragging || shapeAdv.dragging
+    // the wallpaper behind this window (the monitor Settings is on): what the previews draw their desktop on
     readonly property var screen: { const w = pg.Window.window as Window; return w && w.screen ? Quickshell.screens.find(s => s.name === w.screen.name) ?? null : null }
     readonly property string wallpaper: LockWallpapers.stillFor(screen)
     function count(n, what) { return n + " " + what + (n === 1 ? "" : "s") }
@@ -55,7 +54,6 @@ Item {
     }
     Timer { id: replayLater; interval: 350; onTriggered: demo.replay() }
 
-    readonly property bool glassDirty: GlassTuneCtl.changedKeys.length > 0
     readonly property bool motionDirty: Object.keys(Motion.data).length > 0
     readonly property bool shapeDirty: Appearance.keys.some(k => Appearance.overridden(k))
 
@@ -105,28 +103,7 @@ Item {
             info: "Ghostty, kitty and alacritty (monospaced fonts only). Running windows follow when the terminal reloads its config; a new window always does."
         }
 
-        // ---------------------------------------------------------------- glass
-        SectionHead {
-            title: "Glass"
-            Layout.topMargin: 6
-            InfoTip { text: "The shell draws this glass itself (lenses, rims, lettering); the compositor only blurs behind it." }
-        }
-        PresetCards {
-            id: glassCards
-            Layout.fillWidth: true
-            objectPrefix: "glass"
-            model: Presets.glass
-            current: Presets.glassCurrent
-            previewHeight: Math.round(cardW * 9 / 16)
-            preview: GlassSample { wallpaper: pg.wallpaper }
-            onPicked: id => Presets.applyGlass(id)
-        }
-        AdvancedFold {
-            objectName: "fold-glass"
-            label: "Customise…"
-            detail: GlassTuneCtl.changedKeys.length > 0 ? pg.count(GlassTuneCtl.changedKeys.length, "value") + " changed" : ""
-            GlassAdvanced { id: glassAdv; Layout.fillWidth: true; titleW: pg.titleW }
-        }
+        // ---------------------------------------------------------------- blur
         BlurSection { id: blurSec; Layout.fillWidth: true; titleW: pg.titleW }
 
         // ---------------------------------------------------------------- motion
@@ -179,9 +156,9 @@ Item {
         }
 
         PageReset {
-            dirty: pg.glassDirty || pg.motionDirty || pg.shapeDirty || Fonts.changed
-            info: "Back to the built-in glass, the default motion, the theme's shape and Paper Mono (glass.json, animations.json, appearance.json, fonts.json)."
-            onReset: { Fonts.reset(); GlassTuneCtl.reset("all"); Motion.reset(""); Appearance.reset() }
+            dirty: pg.motionDirty || pg.shapeDirty || Fonts.changed
+            info: "Back to the default motion, the theme's shape and Paper Mono (animations.json, appearance.json, fonts.json)."
+            onReset: { Fonts.reset(); Motion.reset(""); Appearance.reset() }
         }
     }
 }

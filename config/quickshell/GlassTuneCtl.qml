@@ -3,7 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Values of the shell's own glass (Settings > Look & feel > Glass style; GlassAdvanced.qml is the editor): lens, light,
+// Values of the shell's own glass (no Settings UI: glass.json or `qs ipc call glasstune set <key> <value>`): lens, light,
 // material and the shell-only options. GlassLens, GlassEdge, RimLight and the glass lettering read them through
 // `effective` / `effectiveTint`. Nothing is sent to the compositor.
 //   qs ipc call glasstune set <key> <value> | get <key> | reset <key|all> | reload | dump

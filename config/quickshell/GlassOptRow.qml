@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-// One Settings > Glass value row: title | slider | value | reset. `o` = a GlassTuneCtl.opts entry (min, max, dec,
+// One option value row (BlurOptRow): title | slider | value | reset. `o` = a GlassTuneCtl.opts entry (min, max, dec,
 // unit, curve: slider response exponent > 1 gives the low end more travel). `inherited` = the value is not set here
 // (a surface profile showing the global value): the value is muted. The slider's default notch is the option's default,
 // or `mark` (0..1) when set (a surface profile: the global value); a double-click = reset().

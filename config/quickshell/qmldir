@@ -81,10 +81,8 @@ PresetCards 1.0 PresetCards.qml
 AdvancedFold 1.0 AdvancedFold.qml
 PageReset 1.0 PageReset.qml
 GridPick 1.0 GridPick.qml
-GlassSample 1.0 GlassSample.qml
 MotionDemo 1.0 MotionDemo.qml
 ShapeDemo 1.0 ShapeDemo.qml
-GlassAdvanced 1.0 GlassAdvanced.qml
 MotionAdvanced 1.0 MotionAdvanced.qml
 ShapeAdvanced 1.0 ShapeAdvanced.qml
 SettingsWallpaper 1.0 SettingsWallpaper.qml

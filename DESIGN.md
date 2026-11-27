@@ -19,7 +19,7 @@ holds the rules of the look.
 - **The wallpaper is part of it.** The shell draws it (`WallpaperLayer`, background layer; a change cross-fades over
   `Motion.emphasisMs`), glass cards refract it, the flat bar's ink adapts to it (`BarInk`). "What does this monitor show"
   = `Wallpaper.pathFor(screen)` (or `LockWallpapers.stillFor`, which delegates), never a re-derivation. The look must hold on a
-  bright, a dark and a busy wallpaper, in light and dark mode, with every glass preset and every blur variant.
+  bright, a dark and a busy wallpaper, in light and dark mode, with every blur variant.
   Hyprland has no compositor glass: cards are fills + `GlassEdge` over the blur, and the shell's own glass (clocks,
   beads, lock slab, lenses: `Theme.shellGlass`) refracts the wallpaper in the shell's shaders.
 
@@ -156,7 +156,7 @@ States: hover = the item's hover fill + `HoverGlow`; press = `PressFeedback`; di
 
 ## 6. Settings
 
-Pages: Look & feel (Colour mode; Glass / Motion / Shape presets with previews and `GlassAdvanced` / `MotionAdvanced` /
+Pages: Look & feel (Colour mode; Blur; Motion / Shape presets with previews and `MotionAdvanced` /
 `ShapeAdvanced` folds), Monitors, Wallpaper, Bar, Lock screen, Desktop clock, TV, Weather. Page pattern: title only; the one to three primary choices
 first (`PresetCards` = visual cards with a live preview and a tick, `ChoiceRow` = `Segmented` + `CustomTag` + a hint of five
 words at most + `InfoTip`), then one `AdvancedFold` ("Customise…", `detail` = a short badge) with every detailed row
@@ -206,8 +206,7 @@ the names and "All"; nothing above it, nothing under it: the page title, the uni
   (key via `Appearance.monitorKey`), dim the rows below with `OffMark` on their heads while the picked monitor is off. Never a second
   monitor list, switch row or `Toggle` for a per-monitor state.
 Presets drive tokens: a preset is a named value set in `Presets.qml`; `<area>Current` reports which set the saved values equal
-(else Custom; nothing is migrated), `apply<Area>()` writes through the stores' own setters. Glass presets feed
-`GlassTuneCtl.effective` (compositor glass, `GlassLens`, glass lettering), Motion presets feed `Motion.*`, Shape presets feed the
+(else Custom; nothing is migrated), `apply<Area>()` writes through the stores' own setters. Motion presets feed `Motion.*`, Shape presets feed the
 radii and gaps, the Bar look cards feed `bars.json` (Floating / Docked / Transparent; Transparent switches `BarInk` on).
 
 ## 7. Do / don't
@@ -239,4 +238,4 @@ radii and gaps, the Bar look cards feed `bars.json` (Floating / Docked / Transpa
   rect, as the desktop clock's `backdrop`; never a copy of the wallpaper or a second player); engine-wide state and IPC in
   `engine.qml`. The engine does not hot-reload: `theme.py wallpaper-engine restart` (config/theme/README.md "Wallpaper engine").
 - **Checking a change:** nested Hyprland (AGENTS.md), screenshots of the user's saved look first, then dark / light, the three
-  bar looks, a bright / dark / busy wallpaper, the glass presets and the stock shim; `qmllint` clean against the baseline.
+  bar looks, a bright / dark / busy wallpaper and the blur variants; `qmllint` clean against the baseline.
