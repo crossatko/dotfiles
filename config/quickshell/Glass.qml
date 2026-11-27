@@ -2,8 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 
-// Declares the glass surfaces of one layer window to the compositor (ext-background-effect blur region), so the
-// solid_glass blur variant draws a lens / rim / frost per surface (popup card, bar chip, toast, OSD, modal card).
+// Declares the blur region of one layer window to the compositor (ext-background-effect blur region).
 //
 // Usage in a PanelWindow:   BackgroundEffect.blurRegion: Region { regions: glass.instances }
 //                           Glass { id: glass; root: contentItem }
@@ -18,9 +17,9 @@ import Quickshell
 // (call it when items are created, e.g. a Repeater's onItemAdded) and every `interval` ms for anything else.
 // Slots are a fixed pool updated in place: rebuilding Region objects per change committed an EMPTY region on every
 // frame in which they changed.
-// Without solid_glass (Theme.glass false: stock Hyprland, other blur variant) the whole window is declared instead, so
-// the blur stays what the qs-.* layer rule (blur + ignore_alpha) gave before: an empty region would disable it.
-// `itemsOnly`: declare the glass items there too, for a window larger than its card (the dictation pill keeps room to
+// By default the whole window is declared, so the blur stays what the qs-.* layer rule (blur + ignore_alpha) gives:
+// an empty region would disable it.
+// `itemsOnly`: declare only the glass items, for a window larger than its card (the dictation pill keeps room to
 // grow): the whole window would blur its empty part wherever no ignore_alpha rule masks it.
 Item {
     id: g
@@ -50,9 +49,9 @@ Item {
         const found = []
         if (g.hidden)
             found.length = 0
-        else if (Theme.glass || (g.itemsOnly && Theme.glassKnown))
+        else if (g.itemsOnly)
             g.find(g.root, found)
-        else if (Theme.glassKnown)          // nothing until known: a whole-window region would flash as glass
+        else
             found.push(g.root)
         if (found.length !== g.items.length || found.some((c, i) => c !== g.items[i])) {
             if (found.length > g.pool.length)
@@ -87,7 +86,7 @@ Item {
         const p0 = it.mapToItem(g.root, 0, 0)
         const p1 = it.mapToItem(g.root, it.width, it.height)
         // optional `glassScale` on the item (0..1): the region shrinks about its centre (Theme.glassScaleAt: a card in
-        // motion on a compositor whose glass cannot fade)
+        // motion, since the blur cannot fade)
         const k = it.glassScale !== undefined ? Math.max(0, Math.min(1, it.glassScale)) : 1
         const cx = (p0.x + p1.x) / 2, cy = (p0.y + p1.y) / 2
         const hw = (p1.x - p0.x) * k / 2, hh = (p1.y - p0.y) * k / 2
@@ -101,7 +100,6 @@ Item {
 
     onActiveChanged: refresh()
     onHiddenChanged: refresh()
-    Connections { target: Theme; function onGlassChanged() { g.refresh() } function onGlassKnownChanged() { g.refresh() } }
     Component.onCompleted: refresh()
     Timer { interval: g.interval; repeat: true; running: g.active; onTriggered: g.refresh() }
 

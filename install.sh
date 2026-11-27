@@ -1348,7 +1348,6 @@ if stage_on links || stage_on packages || stage_on repos; then
   cat <<'EOF'
 
 Manual steps (not automated):
-  - Hyprland fork (glass compositing; battlestation only): build/install from the fork repo. Stock `hyprland` works elsewhere.
   - The Paper Mono font into ~/.local/share/fonts/ (the Vadivam icon font is fetched from npm, Obel Mono from its site and Helix Mono from GitHub by the links stage).
   - omacal is built by the packages stage from the author's pinned PKGBUILD (skip: INSTALL_SKIP=omacal). It stores its Google sign-in in the Secret
     Service: gnome-keyring is installed, but a keyring must be unlocked/created in your session (Seahorse or first sign-in prompt).

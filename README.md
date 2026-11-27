@@ -33,7 +33,7 @@ the password once. `./install.sh --help` lists the rest.
 Big extras (virtualization, gaming, video wallpaper) are optional bundles in `packages/optional/`. Add them with
 `./install.sh --with gaming` (or `--with all`); the Quickshell panels show the install command when one is missing.
 
-A few things, like the Hyprland fork and licensed fonts, are manual. The comments in `packages/*.txt`
+A few things, like licensed fonts, are manual. The comments in `packages/*.txt`
 say which.
 
 ## macOS

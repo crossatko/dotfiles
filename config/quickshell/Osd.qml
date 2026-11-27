@@ -26,11 +26,9 @@ PanelWindow {
     readonly property int sidePad: Theme.pad + Theme.controlGap  // 18: the pill's side inset (a pill breathes more than a card)
 
     screen: target
-    // shell-side open / close (OpenMotion, popup style): with the compositor's glass the pill fades out and its glass
-    // shrinks away before the surface unmaps (the layer fade alone left the glass box behind for the whole fade, then
-    // dropped it at once). Without it (stock) the blur is the whole window and cannot shrink: unmap at once and let
-    // Hyprland's layer fade take the pill out as before.
-    visible: Theme.glass ? motion.shown : osd.shown
+    // shell-side open / close (OpenMotion, popup style). The blur is the whole window and cannot shrink: unmap at once
+    // and let Hyprland's layer fade take the pill out.
+    visible: osd.shown
     OpenMotion { id: motion; open: osd.shown; delay: 40 }
     anchors { bottom: true }
     // above a (floating) bottom bar

@@ -31,19 +31,10 @@
 -- back with hl.get_config (M.baseline). layout_apply() writes them back for keys that this file had
 -- overridden and that are no longer set (Settings > Appearance "Reset" writes {}).
 --
--- Glass (Settings > Glass, only on the Hyprland fork with decoration:blur:variant = "solid_glass"): a SECOND
--- state file next to appearance.json, ${XDG_STATE_HOME:-~/.local/state}/quickshell/glass.json (env override
--- GLASS_FILE), a flat object of numbers written only by Quickshell (GlassTuneCtl.qml):
---   {"version":1,"refraction":48,"bulb":57,"clarity":0.4,"aberration":0,"tint":0,"depth":2,"edge_curve":1.3,
---    "light_angle":0,"specular_intensity":0,"specular_power":1,"sheen":0,"saturation":1.35,"frost":0,"darkening":0.8}
--- Per colour mode: those top-level keys are the dark set, a "light" object the light set (see M.split_glass).
--- Every PRESENT, valid key is applied to decoration.blur.solid_glass.<key> at load, after settings.lua, so
--- it wins; the solid_glass block in settings.lua is therefore the default for keys Settings never touched.
--- Values are clamped to the option ranges (tint: AARRGGBB integer). On a Hyprland without the solid_glass
--- options (stock) nothing is applied and no option is ever touched (M.glass_supported()).
--- Per-surface glass (Settings > Glass > Surfaces; fork with decoration:blur:solid_glass:per_surface): a top-level
--- "surfaces" object in the same file, shared by both colour modes, {"bar":{"depth":0.35,"refraction":10},
--- "groupbar":{...},"border":{"enabled":true,"depth":0.5}}; see M.apply_surfaces.
+-- Blur (Settings > Look & feel > Blur): a SECOND state file next to appearance.json,
+-- ${XDG_STATE_HOME:-~/.local/state}/quickshell/glass.json (env override GLASS_FILE), written only by Quickshell. Its
+-- flat glass keys, "light" and "surfaces" objects are Quickshell's own shader glass: this file ignores them and only
+-- reads the "blur" object (stock variant + options, see M.parse_blur).
 --
 -- Animations (Settings > Animations): a THIRD state file next to appearance.json,
 -- ${XDG_STATE_HOME:-~/.local/state}/quickshell/animations.json (env override ANIM_FILE), flat, written only by
@@ -234,14 +225,6 @@ function M.read_small_file(path, max)
 	return text, why
 end
 
--- Glass options (decoration.blur.solid_glass.*): key -> {min, max}; same ranges as GlassTuneCtl.qml
-M.GLASS_LIMITS = {
-	refraction = { 0, 48 }, bulb = { 4, 256 }, clarity = { 0, 1 }, aberration = { 0, 0.25 },
-	tint = { 0, 0xFFFFFFFF }, depth = { 0, 3 }, edge_curve = { 0.2, 5 }, light_angle = { 0, 360 },
-	specular_intensity = { 0, 3 }, specular_power = { 1, 200 }, sheen = { 0, 1 }, saturation = { 0, 3 },
-	frost = { 0, 16 }, darkening = { 0, 1 },
-}
-
 function M.state_path()
 	local p = os.getenv("APPEARANCE_FILE")
 	if p ~= nil and p ~= "" then
@@ -387,7 +370,7 @@ function M.capture_baseline()
 	return base
 end
 
--- ---------------------------------------------------------------- glass (solid_glass options)
+-- ---------------------------------------------------------------- glass.json path, "blur" object
 
 function M.glass_path()
 	local p = os.getenv("GLASS_FILE")
@@ -396,15 +379,6 @@ function M.glass_path()
 	end
 	return (M.state_path():match("^(.*)/[^/]*$") or ".") .. "/glass.json"
 end
-
--- Per colour mode (theme.py mode): glass.json's top-level keys are the DARK values; a "light" object holds the light
--- ones, {"version":1, <dark keys>, "light": {<light keys>}}. Each mode only ever reads its own keys, so tuning one
--- never changes the other. A key a mode does not set is the hand-written settings.lua value (M.glass_base), except in
--- light mode for tint / darkening, which then default to the dark settings.lua glass mirrored (M.light_default):
--- darkening off, tint of the palette bg with the combined absorption 1 - (1 - tint alpha) * (1 - darkening).
--- tint_from_bg (true / false, per mode; light default true): the tint keeps its alpha but takes its colour from the
--- palette bg, so it follows the wallpaper. Which mode is active is read from the palette itself (bg luminance, like
--- nvim), so it can never disagree with the colours Hyprland / Quickshell show.
 
 -- Pure: JSON text -> the text without the object member `key` (first occurrence), that object's text (nil when none)
 local function split_object(text, key)
@@ -422,179 +396,13 @@ local function split_object(text, key)
 	return text:sub(1, s - 1) .. text:sub(e + #obj), obj
 end
 
--- Pure: glass.json text (without "surfaces", see M.split_surfaces) -> dark text, light object text (nil when none)
-function M.split_glass(text)
-	return split_object(text, "light")
-end
-
--- Pure: glass.json text -> text without the "surfaces" object, that object's text (nil when none). Must run before
--- M.split_glass / M.parse_glass: the profiles use the same key names as the global set.
-function M.split_surfaces(text)
-	return split_object(text, "surfaces")
-end
-
 -- Pure: glass.json text -> text without the "blur" object (stock blur variant + options, see M.parse_blur), that
--- object's text (nil when none). Same order rule as M.split_surfaces.
+-- object's text (nil when none). Everything else in the file (Quickshell's own glass keys, "light", "surfaces") is
+-- ignored here.
 function M.split_blur(text)
 	return split_object(text, "blur")
 end
-
--- Pure: text of ONE mode's glass object -> {key = number} with ONLY the keys that are set and valid (clamped; tint
--- is rounded to an integer), plus tint_from_bg (boolean) when set. Never raises; anything odd (garbage, > 4 KiB,
--- null, strings, NaN) is "not set". Nested objects (the "light" one) must be split off first (M.split_glass).
-function M.parse_glass(text)
-	local g = {}
-	if type(text) ~= "string" or #text > M.MAX_BYTES then
-		return g
-	end
-	local body = text:match("^%s*(%b{})%s*$")
-	if body == nil then
-		return g
-	end
-	for key, lim in pairs(M.GLASS_LIMITS) do
-		local tok = last_token(body, key)
-		local v = tok and tok:match("^%-?%d[%d%.eE+%-]*$") and tonumber(tok)
-		if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then
-			v = math.max(lim[1], math.min(lim[2], v))
-			if key == "tint" then
-				v = math.tointeger(math.floor(v + 0.5)) or lim[1]
-			end
-			g[key] = v
-		end
-	end
-	local fb = last_token(body, "tint_from_bg")
-	if fb == "true" or fb == "false" then
-		g.tint_from_bg = fb == "true"
-	end
-	return g
-end
-
-local function srgb_lin(c)
-	c = c / 255
-	return c <= 0.03928 and c / 12.92 or ((c + 0.055) / 1.055) ^ 2.4
-end
-
--- palette bg "#rrggbb" -> r, g, b (0-255) and whether it is a light palette (luminance > 0.4)
-function M.parse_bg(hex)
-	if type(hex) ~= "string" then
-		return nil
-	end
-	local r, g, b = hex:match("^#(%x%x)(%x%x)(%x%x)$")
-	if r == nil then
-		return nil
-	end
-	r, g, b = tonumber(r, 16), tonumber(g, 16), tonumber(b, 16)
-	return r, g, b, 0.2126 * srgb_lin(r) + 0.7152 * srgb_lin(g) + 0.0722 * srgb_lin(b) > 0.4
-end
-
--- Pure: light mode's tint / darkening when glass.json's light object does not set them: the dark hand-written
--- values (`base`) mirrored (see above); the tint colour is replaced later when tint_from_bg is on
-function M.light_default(base)
-	local tint = math.tointeger(tonumber(base.tint) or 0) or 0
-	local dark = math.max(0, math.min(1, tonumber(base.darkening) or 0))
-	local a = ((tint >> 24) & 0xFF) / 255
-	local alpha = math.max(0, math.min(255, math.floor((1 - (1 - a) * (1 - dark)) * 255 + 0.5)))
-	return (alpha << 24) | 0xFFFFFF, 0
-end
-
--- Pure: one mode's parsed glass object -> the option table to apply. light: palette is light; r, g, b: palette bg.
-function M.glass_options(g, base, light, r, gr, b)
-	local t = {}
-	for key in pairs(M.GLASS_LIMITS) do
-		if type(g[key]) == "number" then
-			t[key] = g[key]
-		end
-	end
-	local from_bg = g.tint_from_bg
-	if light then
-		local dt, dd = M.light_default(base or {})
-		t.tint = t.tint or dt
-		t.darkening = t.darkening or dd
-		if from_bg == nil then
-			from_bg = true
-		end
-	end
-	if from_bg and r ~= nil then
-		local tint = t.tint or math.tointeger(tonumber((base or {}).tint) or 0) or 0
-		t.tint = (tint & 0xFF000000) | (r << 16) | (gr << 8) | b
-	end
-	return t
-end
-
--- M.glass_base: every solid_glass option as settings.lua left it, read at load before glass.json is applied (the
--- per-mode fallback for keys a mode does not set; a runtime M.apply() must not read back its own output).
-function M.capture_glass_base()
-	if M.glass_base ~= nil or not M.glass_supported() then
-		return
-	end
-	local base = {}
-	for key in pairs(M.GLASS_LIMITS) do
-		local ok, v = pcall(hl.get_config, "decoration.blur.solid_glass." .. key)
-		if ok and tonumber(v) ~= nil then
-			base[key] = tonumber(v)
-		end
-	end
-	M.glass_base = base
-end
-
-local function palette_bg()
-	local ok, theme = pcall(require, "hyprland.theme")
-	return ok and type(theme) == "table" and type(theme.colors) == "table" and theme.colors.bg or nil
-end
-
--- -> the active mode's glass object (parsed), plus whether the palette is light and its bg r, g, b
-function M.read_glass()
-	local r, gr, b, light = M.parse_bg(palette_bg())
-	local ok, g = pcall(function()
-		local text = M.read_small_file(M.glass_path(), M.GLASS_MAX_BYTES)
-		if not text then
-			return {}
-		end
-		local dark_text, light_text = M.split_glass((M.split_blur((M.split_surfaces(text)))))
-		return M.parse_glass((light and light_text or (not light and dark_text)) or "{}")
-	end)
-	return ok and type(g) == "table" and g or {}, light == true, r, gr, b
-end
-
--- Does this Hyprland have decoration:blur:solid_glass:*? (stock builds do not)
-function M.glass_supported()
-	local ok, v = pcall(hl.get_config, "decoration.blur.solid_glass.refraction")
-	return ok and v ~= nil
-end
-
--- (glass object, light, r, g, b) as M.read_glass returns them -> writes the options; nothing at all when the option
--- does not exist. Every key a mode does not set is written back to its settings.lua value, so a runtime re-apply
--- after a mode switch cannot keep the other mode's value. -> true, or false plus a reason.
-function M.apply_glass(g, light, r, gr, b)
-	g = type(g) == "table" and g or {}
-	if next(g) == nil and not light then
-		return true
-	end
-	if not M.glass_supported() then
-		return false, "no solid_glass options"
-	end
-	local t = M.glass_options(g, M.glass_base or {}, light, r, gr, b)
-	for key, v in pairs(M.glass_base or {}) do
-		if t[key] == nil then
-			t[key] = v
-		end
-	end
-	return pcall(hl.config, { decoration = { blur = { solid_glass = t } } })
-end
-
--- Glass fade (fork option decoration:blur:solid_glass:layer_alpha_ref, branch more-blur-rebased-20261021): the
--- glass of a LAYER surface follows the surface's own alpha at each pixel, full strength at this alpha. Quickshell's
--- glass cards fill with Theme.bg at 0.3 (Theme.cardFill / glassFill with glass on), so a card fading from 0 to 1
--- fades its glass from 0 to full (PopupHost / ModalMenu animations). On a build without the option nothing is set
--- (no config error); the glass then stays at full strength during fades, as before.
-M.GLASS_LAYER_ALPHA_REF = 0.3
-function M.apply_glass_layer_alpha()
-	local ok, v = pcall(hl.get_config, "decoration.blur.solid_glass.layer_alpha_ref")
-	if not ok or v == nil then
-		return false, "no layer_alpha_ref option"
-	end
-	return pcall(hl.config, { decoration = { blur = { solid_glass = { layer_alpha_ref = M.GLASS_LAYER_ALPHA_REF } } } })
-end
+M.GLASS_MAX_BYTES = 16384
 
 -- Does the running Hyprland have this option? (path with dots, e.g. decoration.blur.acrylic.tint)
 local function option_exists(path)
@@ -604,8 +412,9 @@ end
 
 -- ---------------------------------------------------------------- blur variant (glass.json "blur")
 -- Settings > Look & feel > Blur (BlurTuneCtl.qml): which decoration:blur:variant is active and the options of the stock
--- variants (Hyprland v0.57: kawase, frost, ripple, drops, water, fluid_jar, prism, heat_shimmer, acrylic, aurora, haze;
--- the fork adds solid_glass, whose own options are the flat glass.json keys above). Shared by both colour modes:
+-- variants (Hyprland v0.57: kawase, frost, ripple, drops, water, fluid_jar, prism, heat_shimmer, acrylic, aurora, haze).
+-- The flat glass.json keys (and its "light" / "surfaces" objects) are Quickshell's own glass; they are ignored here.
+-- Shared by both colour modes:
 --   "blur": {"variant":"acrylic","acrylic:refraction":30,"size":6,"xray":1,"aurora:color1":689107199}
 -- Keys are the option path below decoration:blur: with ":" (bools are 0 / 1, colours AARRGGBB integers). Nothing here
 -- touches a key the running Hyprland lacks (each is probed with hl.get_config), so stock / older builds never get
@@ -622,7 +431,6 @@ M.BLUR_VARIANTS = {
 	acrylic = { id = 8, probe = "acrylic.refraction" },
 	aurora = { id = 9, probe = "aurora.speed" },
 	haze = { id = 10, probe = "haze.intensity" },
-	solid_glass = { id = 11, probe = "solid_glass.refraction" },
 }
 local BOOL, COLOR = { bool = true }, { 0, 0xFFFFFFFF }
 M.BLUR_OPTS = {
@@ -681,26 +489,10 @@ end
 function M.read_blur()
 	local ok, b = pcall(function()
 		local text = M.read_small_file(M.glass_path(), M.GLASS_MAX_BYTES)
-		local _, blur = M.split_blur((M.split_surfaces(text or "")))
+		local _, blur = M.split_blur(text or "")
 		return M.parse_blur(blur or "{}")
 	end)
 	return ok and type(b) == "table" and b or { opts = {} }
-end
-
--- Group bar colours depend on the blur being solid_glass (settings.lua computes them at load): redo after a variant
--- change made here.
-function M.apply_groupbar_colors()
-	local okt, theme = pcall(require, "hyprland.theme")
-	if not okt or type(theme) ~= "table" or type(theme.groupbar_colors) ~= "function" then
-		return false
-	end
-	local _, variant = pcall(hl.get_config, "decoration.blur.variant")
-	local _, enabled = pcall(hl.get_config, "decoration.blur.enabled")
-	local glass = (variant == 11 or variant == "solid_glass") and not (enabled == false or enabled == 0)
-	local c = theme.groupbar_colors(glass)
-	return pcall(hl.config, { group = { groupbar = { col = {
-		active = c.active, inactive = c.inactive, locked_active = c.locked_active, locked_inactive = c.locked_inactive,
-	} } } })
 end
 
 -- Pure: one blur option value -> the value to send (bools as booleans, numbers clamped to M.BLUR_OPTS, ints rounded,
@@ -788,16 +580,13 @@ function M.apply_blur(b)
 		end
 		changed_variant = changed_variant and okv
 	end
-	if changed_variant then
-		pcall(M.apply_groupbar_colors)
-	end
 	return ok, not ok and err or nil
 end
 
 -- ---------------------------------------------------------------- weather blur + theme colours
 -- Settings > Weather > Weather blur (opt-in): Quickshell (WeatherBlur.qml) writes the weather state to weather-blur.json
 -- next to glass.json and calls weather_blur_apply(); blurweather.lua (pure, tested) turns it into a variant (a weather
--- rule, else its default: solid_glass where this Hyprland has it, else kawase). The result is applied ON TOP of
+-- rule, else its default: acrylic). The result is applied ON TOP of
 -- glass.json "blur", which is never written here: the effective blur is
 --   settings.lua (M.blur_base) < saved glass.json "blur" < weather options < theme colours for colours nobody saved
 -- (the weather's variant replaces the saved one) so with the switch off, no or too old weather (checked again by a
@@ -873,11 +662,6 @@ function M.capture_blur_base()
 	M.blur_base = base
 end
 
--- Does the running Hyprland have the solid_glass variant? (the weather's default variant, else kawase)
-function M.has_solid_glass()
-	return option_exists("decoration.blur." .. M.BLUR_VARIANTS.solid_glass.probe)
-end
-
 -- -> the weather's decision (blurweather.decide: a rule, else the default variant) from weather-blur.json and the epoch
 -- second it expires at; nil when off / unavailable / too old
 function M.read_weather_decision()
@@ -889,7 +673,7 @@ function M.read_weather_decision()
 		local text = M.read_small_file(M.weather_blur_path(), 4096)
 		local st = text and bw.parse_state(text)
 		if st and bw.usable(st, os.time()) then
-			return bw.decide(st, st.thresholds, M.has_solid_glass()), st.at + bw.MAX_AGE_S
+			return bw.decide(st, st.thresholds), st.at + bw.MAX_AGE_S
 		end
 	end)
 	if not ok then
@@ -987,151 +771,6 @@ function M.apply_blur_colours(unset)
 	return M.apply_blur({ opts = cols })
 end
 
--- ---------------------------------------------------------------- per-surface glass (glass.json "surfaces")
--- Fork option decoration:blur:solid_glass:per_surface (probe) adds a layer / window rule effect
--- `glass = "key:value ..."` (unset keys = the global solid_glass value; the LAST matching rule wins, strings are not
--- merged), group:groupbar:solid_glass (same format, the group bar pills) and decoration:blur:solid_glass:border
--- ("" / "off", "on" = global look, or a string: glass ring under window borders, only with border_size > 0).
--- On stock / older fork builds an unknown rule field is a CONFIG ERROR: nothing here runs unless the probe succeeds.
--- One NAMED layer rule per surface ("qs-glass-<id>"): re-registering a named rule reuses it (no new rule), but appends
--- its effects (the last one wins), so a spec is only re-sent when it changed (M.surface_applied, reset by a reload,
--- which also drops every Lua rule). An emptied profile disables its rule.
-M.GLASS_MAX_BYTES = 16384
--- the keys a profile may override, in the order they are written (GlassSurfaces.qml `keys`)
-M.SURFACE_KEYS = { "depth", "refraction", "aberration", "specular_intensity", "frost", "clarity", "darkening" }
--- surface id -> layer namespace (whole-name regex, see rules.lua)
-M.SURFACE_LAYERS = { bar = "qs-bar", popup = "qs-popup", launcher = "qs-launcher", osd = "qs-osd", toast = "qs-toast", dictation = "qs-dictation" }
-M.SURFACE_IDS = { "bar", "popup", "launcher", "osd", "toast", "dictation", "groupbar", "border" }
-M.surface_applied = {}
-
--- Pure: the "surfaces" object text -> {id = {key = number, enabled = bool (border only)}}, known ids / keys only,
--- values clamped. Never raises.
-function M.parse_surfaces(text)
-	local out = {}
-	if type(text) ~= "string" or #text > M.GLASS_MAX_BYTES then
-		return out
-	end
-	local body = text:match("^%s*(%b{})%s*$")
-	if body == nil then
-		return out
-	end
-	for _, id in ipairs(M.SURFACE_IDS) do
-		local _, e = body:find('"' .. id .. '"%s*:%s*{')
-		local obj = e and body:match("^%b{}", e)
-		if obj then
-			local p = {}
-			for _, key in ipairs(M.SURFACE_KEYS) do
-				local lim = M.GLASS_LIMITS[key]
-				local tok = last_token(obj, key)
-				local v = tok and tok:match("^%-?%d[%d%.eE+%-]*$") and tonumber(tok)
-				if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then
-					p[key] = math.max(lim[1], math.min(lim[2], v))
-				end
-			end
-			if id == "border" then
-				p.enabled = last_token(obj, "enabled") == "true"
-			end
-			out[id] = p
-		end
-	end
-	return out
-end
-
-local function fmt_num(v)
-	local s = string.format("%.4f", v)
-	s = s:gsub("0+$", "")
-	s = s:gsub("%.$", "")
-	return s
-end
-
--- Pure: one profile ({key = number}) -> the rule string "depth:0.35 refraction:10" ("" = nothing overridden)
-function M.surface_spec(p)
-	local parts = {}
-	if type(p) ~= "table" then
-		return ""
-	end
-	for _, key in ipairs(M.SURFACE_KEYS) do
-		local v, lim = p[key], M.GLASS_LIMITS[key]
-		if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then
-			parts[#parts + 1] = key .. ":" .. fmt_num(math.max(lim[1], math.min(lim[2], v)))
-		end
-	end
-	return table.concat(parts, " ")
-end
-
--- Pure: the border profile -> the decoration:blur:solid_glass:border value ("" = off, "on" = global look)
-function M.border_spec(p)
-	if type(p) ~= "table" or p.enabled ~= true then
-		return ""
-	end
-	local spec = M.surface_spec(p)
-	return spec == "" and "on" or spec
-end
-
--- Does this Hyprland have per-surface glass (the `glass` rule effect)? Older fork / stock builds do not.
-function M.per_surface_supported()
-	return option_exists("decoration.blur.solid_glass.per_surface")
-end
-
--- -> {id = profile} from glass.json (shared by both colour modes)
-function M.read_surfaces()
-	local ok, s = pcall(function()
-		local text = M.read_small_file(M.glass_path(), M.GLASS_MAX_BYTES)
-		local _, obj = M.split_surfaces(text)
-		return M.parse_surfaces(obj)
-	end)
-	return ok and type(s) == "table" and s or {}
-end
-
--- profiles ({id = profile}, as M.read_surfaces returns or Quickshell sends) -> layer rules / options. Only changed
--- specs are sent; an option is only touched once a profile asked for it (the hand-written value stays otherwise).
--- -> true, or false plus the first error. Never raises.
-function M.apply_surfaces(profiles)
-	if not M.per_surface_supported() then
-		return false, "no per-surface glass"
-	end
-	profiles = type(profiles) == "table" and profiles or {}
-	local ok_all, first_err = true, nil
-	local function note(ok, err)
-		if not ok and ok_all then
-			ok_all, first_err = false, err
-		end
-		return ok
-	end
-	for id, ns in pairs(M.SURFACE_LAYERS) do
-		local spec, prev = M.surface_spec(profiles[id]), M.surface_applied[id]
-		if spec ~= prev then
-			local ok, err = true, nil
-			if spec ~= "" then
-				ok, err = pcall(hl.layer_rule, { name = "qs-glass-" .. id, match = { namespace = ns }, glass = spec })
-			elseif prev ~= nil then
-				ok, err = pcall(hl.layer_rule, { name = "qs-glass-" .. id, enabled = false })
-			end
-			if note(ok, err) then
-				M.surface_applied[id] = spec
-			end
-		end
-	end
-	local options = {
-		{ "groupbar", "group.groupbar.solid_glass", M.surface_spec(profiles.groupbar), function(v)
-			return { group = { groupbar = { solid_glass = v } } }
-		end },
-		{ "border", "decoration.blur.solid_glass.border", M.border_spec(profiles.border), function(v)
-			return { decoration = { blur = { solid_glass = { border = v } } } }
-		end },
-	}
-	for _, o in ipairs(options) do
-		local id, path, spec = o[1], o[2], o[3]
-		local prev = M.surface_applied[id]
-		if spec ~= prev and (prev ~= nil or spec ~= "") and option_exists(path) then
-			if note(pcall(hl.config, o[4](spec))) then
-				M.surface_applied[id] = spec
-			end
-		end
-	end
-	return ok_all, first_err
-end
-
 -- ---------------------------------------------------------------- animations (animations.json)
 
 -- preset curves, registered as qs_<id>; "config" = the leaf's own curve from animations.lua
@@ -1153,8 +792,8 @@ M.ANIM_GROUPS = {
 	specialWorkspace = { "specialWorkspace" },
 }
 M.ANIM_SPEED = { 0.25, 10 } -- every speed key; same as Motion.qml speedRange
--- effective factor = hyprSpeed x group speed (0.0625-100); leaf speed (ds) = base / factor, floored at 0.01 (1 ms;
--- the fork accepts it), so at most 32 ds for the 2.0 (BASE_MS 200) base. Springs get "qs_spring_<round(f*100)>" (6-10000,
+-- effective factor = hyprSpeed x group speed (0.0625-100); leaf speed (ds) = base / factor, floored at 0.01 (1 ms),
+-- so at most 32 ds for the 2.0 (BASE_MS 200) base. Springs get "qs_spring_<round(f*100)>" (6-10000,
 -- integers, e.g. 2.5x -> qs_spring_250); measured stable (no ringing) up to f = 100.
 local LEAF_GROUP = {}
 for g, leaves in pairs(M.ANIM_GROUPS) do
@@ -1729,13 +1368,10 @@ function M.apply_groupbar()
 end
 
 -- settings -> applies them: the four options (M.apply_options), the group bar radius (M.apply_groupbar), the smart
--- rules (M.apply_smart) and the glass options from glass.json (M.apply_glass). -> true, or false plus the first error.
+-- rules (M.apply_smart) and the blur from glass.json (M.apply_blur_all). -> true, or false plus the first error.
 function M.apply(s)
 	local ok_all, first_err = M.apply_options(s)
 	pcall(M.apply_groupbar)
-	pcall(function()
-		M.apply_glass(M.read_glass())
-	end)
 	pcall(M.apply_blur_all)
 	local ok, err = pcall(M.apply_smart, s)
 	if not ok and ok_all then
@@ -1750,18 +1386,10 @@ end
 local initial = M.read()
 
 pcall(M.capture_baseline)
-pcall(M.capture_glass_base)
 pcall(M.apply_options, initial)
 pcall(M.apply_groupbar)
-pcall(function()
-	M.apply_glass(M.read_glass())
-end)
-pcall(M.apply_glass_layer_alpha)
 pcall(M.capture_blur_base)
 pcall(M.apply_blur_all)
-pcall(function()
-	M.apply_surfaces(M.read_surfaces())
-end)
 pcall(function()
 	M.anim_base_enabled = hl.get_config("animations.enabled")
 end)
@@ -1848,35 +1476,20 @@ end
 
 -- Global entry point for Settings > Look & feel > Blur (BlurTuneCtl.qml), after every live blur change:
 --   hyprctl eval "if blur_variant_changed then blur_variant_changed({variant = true, unset = {"aurora:color1"}}) end"
--- The group bar colours always follow (glass fills only on solid_glass with blur enabled); the theme colours are filled
--- in only after a variant change (`variant`) or for colour keys a reset removed from glass.json (`unset`). No argument
--- = a variant change.
+-- The theme colours are filled in only after a variant change (`variant`) or for colour keys a reset removed from
+-- glass.json (`unset`). No argument = a variant change. -> true, or false plus the error message.
 function blur_variant_changed(opts)
 	opts = type(opts) == "table" and opts or { variant = true }
 	if opts.variant or type(opts.unset) == "table" then
-		pcall(M.apply_blur_colours, opts.unset)
+		return pcall(M.apply_blur_colours, opts.unset)
 	end
-	return pcall(M.apply_groupbar_colors)
+	return true
 end
 
 -- Global entry point for WeatherBlur.qml (Settings > Weather > Weather blur): hyprctl eval "if weather_blur_apply then
 -- weather_blur_apply() end" after it rewrote weather-blur.json. -> true, or false plus the error message.
 function weather_blur_apply()
 	local ok, ok2, err = pcall(M.apply_blur_all)
-	if not ok then
-		return false, ok2
-	end
-	pcall(M.apply_groupbar_colors)
-	return ok2, err
-end
-
--- Global entry point for Settings > Glass > Surfaces: hyprctl eval "if glass_surfaces_apply then return
--- glass_surfaces_apply({bar = {depth = 0.35}, border = {enabled = true}}) end" (nil = re-read glass.json).
--- -> true, or false plus the error message.
-function glass_surfaces_apply(profiles)
-	local ok, ok2, err = pcall(function()
-		return M.apply_surfaces(profiles == nil and M.read_surfaces() or profiles)
-	end)
 	if not ok then
 		return false, ok2
 	end

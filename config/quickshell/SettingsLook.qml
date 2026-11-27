@@ -55,7 +55,7 @@ Item {
     }
     Timer { id: replayLater; interval: 350; onTriggered: demo.replay() }
 
-    readonly property bool glassDirty: GlassTuneCtl.changedKeys.length > 0 || GlassSurfaces.totalCount > 0
+    readonly property bool glassDirty: GlassTuneCtl.changedKeys.length > 0
     readonly property bool motionDirty: Object.keys(Motion.data).length > 0
     readonly property bool shapeDirty: Appearance.keys.some(k => Appearance.overridden(k))
 
@@ -109,7 +109,7 @@ Item {
         SectionHead {
             title: "Glass"
             Layout.topMargin: 6
-            InfoTip { visible: !Theme.glass; icon: Icons.warning; color: Theme.yellow; text: "No compositor glass on this Hyprland: these values only shape the shell's own lenses and lettering." }
+            InfoTip { text: "The shell draws this glass itself (lenses, rims, lettering); the compositor only blurs behind it." }
         }
         PresetCards {
             id: glassCards
@@ -181,7 +181,7 @@ Item {
         PageReset {
             dirty: pg.glassDirty || pg.motionDirty || pg.shapeDirty || Fonts.changed
             info: "Back to the built-in glass, the default motion, the theme's shape and Paper Mono (glass.json, animations.json, appearance.json, fonts.json)."
-            onReset: { Fonts.reset(); GlassTuneCtl.reset("all"); if (GlassSurfaces.available) GlassSurfaces.reset("all"); Motion.reset(""); Appearance.reset() }
+            onReset: { Fonts.reset(); GlassTuneCtl.reset("all"); Motion.reset(""); Appearance.reset() }
         }
     }
 }

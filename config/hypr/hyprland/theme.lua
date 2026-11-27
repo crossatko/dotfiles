@@ -64,28 +64,24 @@ local function rgba(alpha_hex, rgb_hex)
 	return string.format("0x%s%s", alpha_hex, rgb_hex:gsub("^#", ""))
 end
 
--- Group bar colours: glass strips, not filled pills. Fill alphas per mode from palette.lua (theme.py): on solid_glass
--- the compositor glass under each pill (groupbar.blur) gives the frost and the lit rim, so the fills are only a light
--- wash (half the card fill); without glass a plain-blur wash (light mode more: a pale cover) plus a faint lit top
--- edge (Quickshell GlassEdge; the fill is a gradient texture spread over the pill, stops at 1 - i/(n+1), first =
--- bottom, so n equal stops and a different last one draw a ~1 px line). Focused tab = accent glass (low accent
--- tint), others neutral; locked groups use the warn hue. Fallbacks = theme.toml's dark defaults.
+-- Group bar colours: a plain-blur wash (fill alpha per mode from palette.lua / theme.py `plain_fill_min`; light mode
+-- more: a pale cover) plus a faint lit top edge (Quickshell GlassEdge; the fill is a gradient texture spread over the
+-- pill, stops at 1 - i/(n+1), first = bottom, so n equal stops and a different last one draw a ~1 px line). Focused
+-- tab = accent tint (low accent share), others neutral; locked groups use the warn hue. Fallbacks = theme.toml's dark
+-- defaults.
 M.groupbar_edge_stops = 12 -- ~1 px top edge at the 12 px pill height
-function M.groupbar_colors(glass)
+function M.groupbar_colors()
 	local c = M.colors
 	local light = (c.plain_fill_min or 0) > 0.5 -- light palettes need a pale cover (theme.toml [settings_light])
-	local fill = glass and (c.card_fill or 0.3) * 0.5 or math.max(0.3, (c.plain_fill_min or 0) * 0.75)
+	local fill = math.max(0.3, (c.plain_fill_min or 0) * 0.75)
 	local function a(x)
 		return string.format("%02x", clamp(math.min(1, x) * 255))
 	end
 	local acc = c[M.selected] or c.accent
 	local warn = c.warn or c.yellow or acc
-	local rest = mix(c.bg, c.fg, glass and 0.08 or 0.16) -- no glass rim: a stronger lift keeps the pill visible on dark walls
-	local edge = not glass and rgba(a(light and 0.7 or 0.3), light and "#ffffff" or c.fg) or nil
+	local rest = mix(c.bg, c.fg, 0.16) -- a stronger lift keeps the pill visible on dark walls
+	local edge = rgba(a(light and 0.7 or 0.3), light and "#ffffff" or c.fg)
 	local function pill(rgb, alpha)
-		if not edge then
-			return rgba(a(alpha), rgb)
-		end
 		local t = {}
 		for i = 1, M.groupbar_edge_stops - 1 do
 			t[i] = rgba(a(alpha), rgb)

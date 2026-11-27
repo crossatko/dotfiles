@@ -4,7 +4,7 @@ import QtQuick
 // to 1 while `open` (Motion.moveMs, easeEnter) and to 0 after (Motion.exitMs, easeExit), always from the current value
 // (an interrupted close turns around and runs only the remaining share of the duration). `shown` stays true until
 // the close has finished: bind the window's `visible` to it so the surface unmaps only once nothing is left on it
-// (the compositor's glass cannot fade: give the card `glassScale: Theme.glassScaleAt(motion.t)` like the popup cards).
+// (the compositor's blur cannot fade: give the card `glassScale: Theme.glassScaleAt(motion.t)` like the popup cards).
 // `delay` (ms) holds a cold open back so a layer surface can map first. Reduced motion = jumps.
 // Apply it with the popup style (Theme.popupScaleFrom / popupSlidePx): see `popScale` / `slide`.
 Item {

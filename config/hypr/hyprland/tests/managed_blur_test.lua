@@ -38,20 +38,18 @@ local function check(name, cond, extra)
 	end
 end
 
--- fake theme: palette + the group bar colour function (records the glass flag it was asked for)
+-- fake theme: palette + the group bar colour function
 local PAL = { accent = "#a650e3", accent2 = "#809cc6", bg = "#101010" }
-local groupbar_calls = {}
 local function fake_theme()
 	package.loaded["hyprland.theme"] = {
 		colors = PAL,
-		groupbar_colors = function(glass)
-			groupbar_calls[#groupbar_calls + 1] = glass
+		groupbar_colors = function()
 			return { active = "0xff000000", inactive = "0xff000000", locked_active = "0xff000000", locked_inactive = "0xff000000" }
 		end,
 	}
 end
 
-local VARIANT_IDS = { kawase = 0, frost = 1, drops = 3, heat_shimmer = 7, acrylic = 8, aurora = 9, haze = 10, solid_glass = 11 }
+local VARIANT_IDS = { kawase = 0, frost = 1, drops = 3, heat_shimmer = 7, acrylic = 8, aurora = 9, haze = 10 }
 local COLOUR_KEYS = {
 	["decoration.blur.aurora.color1"] = true, ["decoration.blur.aurora.color2"] = true,
 	["decoration.blur.acrylic.tint"] = true, ["decoration.blur.fluid_jar.color"] = true,
@@ -63,7 +61,7 @@ local SETTINGS = {
 	["decoration.blur.aurora.color1"] = 0x29F0A0FF, ["decoration.blur.aurora.color2"] = 0x7A4DFFFF,
 	["decoration.blur.acrylic.tint"] = 0x14EEF5FF, ["decoration.blur.acrylic.refraction"] = 24,
 	["decoration.blur.fluid_jar.color"] = 0xCC3399FF, ["decoration.blur.glass.refraction"] = 20,
-	["decoration.blur.haze.intensity"] = 0.35, ["decoration.blur.solid_glass.refraction"] = 1,
+	["decoration.blur.haze.intensity"] = 0.35,
 	["group.groupbar.col.active"] = "", ["group.groupbar.col.inactive"] = "", ["group.groupbar.col.locked_active"] = "",
 	["group.groupbar.col.locked_inactive"] = "",
 }
@@ -188,8 +186,8 @@ check("saved size kept under the weather", H.store["decoration.blur.size"] == 6)
 
 weather("clear")
 weather_blur_apply()
-check("no rule -> solid glass default (has it)", variant_name() == "solid_glass", variant_name())
-check("default is not the saved variant", variant_name() ~= "acrylic")
+check("no rule -> acrylic default", variant_name() == "acrylic", variant_name())
+check("default acrylic tint from the palette", H.store["decoration.blur.acrylic.tint"] == 0x14A650E3)
 check("drops speed back to base after the rule ended", H.store["decoration.blur.drops.speed"] == 3)
 
 weather("clear", { enabled = "false" })
@@ -198,12 +196,14 @@ check("switch off -> saved variant", variant_name() == "acrylic")
 check("glass.json never written", io.open(GF):read("a") == '{"version":1,"blur":{"variant":"acrylic","size":6}}')
 check("no config errors so far", #H.errors == 0, table.concat(H.errors, "; "))
 
--- stock (no solid_glass): the default is kawase
-write(GF, '{"version":1,"blur":{"variant":"haze"}}')
-M = boot({ drop = { "decoration.blur.solid_glass.refraction" } })
+-- the default is acrylic, never the saved variant; flat glass keys, "light" and "surfaces" in glass.json are ignored
+write(GF, '{"version":1,"refraction":30,"surfaces":{"bar":{"depth":0.3}},"light":{"depth":1},"blur":{"variant":"haze"}}')
+M = boot()
+check("saved haze at load (other glass.json keys ignored)", variant_name() == "haze", variant_name())
 weather("clear")
 weather_blur_apply()
-check("no rule -> kawase default (stock)", variant_name() == "kawase", variant_name())
+check("no rule -> acrylic default", variant_name() == "acrylic", variant_name())
+check("default is not the saved variant", variant_name() ~= "haze")
 write(WF, nil)
 weather_blur_apply()
 check("no file -> saved haze", variant_name() == "haze")
@@ -309,10 +309,8 @@ write(GF, '{"version":1,"blur":{"variant":"aurora","aurora:color1":123}}')
 write(WF, nil)
 M = boot()
 check("explicit colour applied", H.store["decoration.blur.aurora.color1"] == 123)
-groupbar_calls = {}
 H.store["decoration.blur.enabled"] = false
-blur_variant_changed({})
-check("blur toggle recolours the group bar", #groupbar_calls == 1 and groupbar_calls[1] == false)
+check("blur_variant_changed with no change is ok", blur_variant_changed({}) == true)
 check("no colour fill without a variant change", H.store["decoration.blur.aurora.color1"] == 123)
 write(GF, '{"version":1,"blur":{"variant":"aurora"}}') -- Settings reset removed the key
 blur_variant_changed({ unset = { "aurora:color1" } })

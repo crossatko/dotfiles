@@ -33,7 +33,7 @@ Rectangle {
     color: active ? Theme.alpha(ink.accent, 0.28)
          : hover.containsMouse ? Theme.alpha(ink.hoverColor ?? ink.fg, ink.hoverAlpha ?? 0.10)
          : ink.bare ? Theme.alpha(ink.fg, 0)            // BarInk: flat bar, nothing at rest (only active / hovered chips are filled)
-         : Theme.alpha(ink.bg, Theme.glass ? 0.10 : 0.35)
+         : Theme.alpha(ink.bg, 0.35)
     border.width: active ? 1 : 0
     border.color: Theme.alpha(ink.accent, 0.8)
     opacity: dim ? Theme.dimOpacity : 1

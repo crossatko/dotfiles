@@ -76,7 +76,7 @@ PanelWindow {
     readonly property bool flip: mirrored && !atTop
 
     screen: Quickshell.screens[0]
-    visible: Theme.glass ? motion.shown : open
+    visible: motion.shown   // itemsOnly glass: the blur region shrinks with the card (glassScale), so the close can play
     // after a finished close: forget the texts while nothing is drawn, so the next open starts from the bare swoosh
     OpenMotion {
         id: motion
@@ -145,7 +145,6 @@ PanelWindow {
             return "state=" + pill.state + " look=" + pill.look + " mode=" + pill.mode + " screen=" + pill.screenName
                 + " edge=" + (pill.atTop ? "top" : "bottom") + " inset=" + pill.edgeInset + " window=" + pill.width + "x" + pill.height
                 + " left=" + place.left + " margin=" + place.margin + " reserved=" + JSON.stringify(place.reserved) + " card=" + card.width + "x" + Math.round(card.height) + " swoosh=" + card.swoosh.width + "x" + card.swoosh.height
-                + " caption=" + card.tail.width + "x" + card.tail.height + " lines=" + card.tail.lineCount + "/" + card.maxLines + " overflow=" + card.tail.overflows + " glass=" + Theme.glass
-        }
+                + " caption=" + card.tail.width + "x" + card.tail.height + " lines=" + card.tail.lineCount + "/" + card.maxLines + " overflow=" + card.tail.overflows        }
     }
 }

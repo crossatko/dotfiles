@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 
 // One colour with alpha (0xAARRGGBB integer) as a Settings control: a swatch row (swatch, hex, reset) and one A / R / G / B
-// slider row each. Used by GlassAdvanced (solid_glass tint, alpha = absorption) and BlurOptRow (acrylic / aurora /
+// slider row each. Used by GlassAdvanced (glass tint, alpha = absorption) and BlurOptRow (acrylic / aurora /
 // fluid jar colours). `value` is what is shown; edited(shift, argb) says which channel moved (24 alpha, 16 red,
 // 8 green, 0 blue) and the whole new colour; the owner stores it. Children go between the swatch row and the sliders
 // (e.g. a "from theme" switch). objectNames: reset-<prefix>, slider-<prefix>-<shift>.

@@ -52,19 +52,16 @@ border_size = 2          # quickshell default for the window border shown in Set
 bar_floating = false     # default bar mode: false = docked, true = floating (margins = gap, radius = rounding)
 smart_gaps = true        # quickshell default of the lone-window toggle (the rules live in hypr/hyprland/managed.lua, on unless overridden)
 bar_border = 0           # px width of the bar outline
-# Glass knobs (this block down to brave_glass_alpha, plus card_fill / plain_fill_min) are per colour mode: these are
+# Glass knobs (this block down to brave_glass_alpha, plus plain_fill_min) are per colour mode: these are
 # the DARK values; light mode reads its own from [settings_light] below and never these (theme.py GLASS_KEYS).
-card_fill = 0.3          # base fill of shell cards and GTK / Qt windows on a solid_glass host (the compositor glass does the rest)
-plain_fill_min = 0       # without solid_glass: floor of the bar / card / window fill
+plain_fill_min = 0       # floor of the bar / card / window fill
 bar_opacity = 0.55       # quickshell bar background alpha; hyprland blur shows through; keep above ignore_alpha (0.1) in hypr/hyprland/rules.lua
 # GTK glass (templates/gtk4.css: libadwaita / all GTK4 apps; templates/gtk3.css: client-side-decorated GTK3 windows).
-# Tint, darkening, saturation etc. come from Settings > Glass: the compositor applies them to the glass behind GTK
-# windows exactly as behind the shell's cards, live. The CSS paints a base fill (bg at the shell card fill 0.3 on the
-# solid_glass host, bar_opacity over plain blur; gtk_glass_fill overrides on any host) and these OFFSETS are added to that fill per part (effective opacity, 0-1 total;
+# The CSS paints a base fill (bg at bar_opacity over the compositor's blur; gtk_glass_fill overrides) and these OFFSETS are added to that fill per part (effective opacity, 0-1 total;
 # theme.py derives each stacked layer's alpha). Apps pick CSS changes up on restart. gtk_glass = false = opaque
 # stock look, no compositor blur request.
 gtk_glass = true
-# gtk_glass_fill = 0.55  # base fill override (unset: 0.3 on solid_glass, bar_opacity over plain blur)
+# gtk_glass_fill = 0.55  # base fill override (unset: bar_opacity)
 gtk_glass_chrome = 0.0    # window background, headerbars in toolbar views (= the shell card)
 gtk_glass_header = 0.05   # standalone / raised headerbars, search bar, action bar
 gtk_glass_sidebar = 0.05  # sidebars (Nautilus places)
@@ -80,8 +77,7 @@ gtk_glass_control = 0.07  # pathbar, entries, buttons in bars: fg at this alpha 
 # Light mode's glass knobs (same keys and meaning as the glass block in [settings]); a key missing here falls back to
 # theme.py's light default, never to the dark value. Machine-local edits: [settings_light] in theme.local.toml.
 [settings_light]
-card_fill = 0.72         # pale cards over any wallpaper need much more fill than dark ones to keep dark text readable
-plain_fill_min = 0.88    # plain blur: nothing lightens the backdrop, so the pale fill has to cover it
+plain_fill_min = 0.88    # plain blur: nothing lightens the backdrop, so the pale fill has to cover it (pale cards need much more fill than dark ones)
 bar_opacity = 0.55
 gtk_glass = true
 gtk_glass_chrome = 0.0

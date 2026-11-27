@@ -55,7 +55,7 @@ hl.config({
 			gaps_in = theme.groupbar.gap, -- between pills
 			gaps_out = theme.groupbar.gap, -- between the pills and the window
 			keep_upper_gap = false, -- pill tops line up with the neighbours' window tops
-			blur = true, -- solid_glass lens / blur behind the translucent pills
+			blur = true, -- blur behind the translucent pills
 			gradient_rounding = theme.groupbar_rounding(theme.glass.window_rounding), -- managed.lua follows Settings > Appearance
 			gradient_rounding_power = theme.groupbar.rounding_power,
 			gradient_round_only_edges = false, -- every pill is rounded on its own
@@ -197,7 +197,7 @@ hl.config({
 -- 	},
 -- })
 
--- Stock Hyprland only: no solid_glass variant or options (an unknown key is a config error).
+-- Stock Hyprland 0.57 only (an unknown key is a config error).
 local host = require("hyprland.host")
 
 if host.is_battlestation then
@@ -245,12 +245,9 @@ end
 -- 	iridescence = 0.7,    -- strength of pearlescent color shift, range 0-1, default 0.7
 -- } } } })
 
--- Group bar colours (theme.lua groupbar_colors): glass fills only where solid_glass is the blur (Theme.qml glass test)
+-- Group bar colours (theme.lua groupbar_colors)
 do
-	local okv, variant = pcall(hl.get_config, "decoration.blur.variant")
-	local oke, enabled = pcall(hl.get_config, "decoration.blur.enabled")
-	local glass = okv and (variant == 11 or variant == "solid_glass") and not (oke and (enabled == false or enabled == 0))
-	local c = theme.groupbar_colors(glass)
+	local c = theme.groupbar_colors()
 	hl.config({
 		group = {
 			groupbar = {

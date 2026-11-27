@@ -6,13 +6,13 @@ import Quickshell.Hyprland
 
 // Engine of Settings > Look & feel > Blur (BlurSection.qml): which decoration:blur:variant is active and the options of
 // every stock Hyprland v0.57 blur variant (kawase, frost, ripple, drops, water, fluid_jar, prism, heat_shimmer, acrylic,
-// aurora, haze) plus the shared blur options. The fork's solid_glass is a variant here too, but its options stay in
-// GlassTuneCtl / GlassAdvanced.
+// aurora, haze) plus the shared blur options. A saved variant this list does not know (an old "solid_glass") counts as
+// not saved: the page shows the running variant.
 //   qs ipc call blurtune variant <name> | set <key> <value> | get <key> | reset <variant|shared|key> | dump
 // The table `opts` is the whole description (ConfigValues.cpp of v0.57 is the source of truth): a variant is one table
 // entry in `variants` plus its option rows in `opts` (`v` = the variants an option belongs to, [] = every variant).
 // Everything the running Hyprland lacks is hidden: the batch `getoption` probe (load) fills `present`; an option or
-// variant that is missing there is never shown nor sent (older fork builds know fewer variants, stock lacks solid_glass).
+// variant that is missing there is never shown nor sent (an older Hyprland knows fewer variants).
 // Live: `hyprctl eval 'hl.config{...}'` (throttled, same instance guard as GlassTuneCtl, whose `reachable` / `sig` this
 // uses). Persistence: GlassTuneCtl.blur = glass.json's "blur" object, {"variant": "acrylic", "acrylic:refraction": 30,
 // "size": 6, ...} (keys = the option path under decoration:blur: with ":", bools 0 / 1, colours AARRGGBB), applied at config
@@ -21,9 +21,8 @@ import Quickshell.Hyprland
 // the key, so the theme colour (managed.lua / blurweather.lua COLOURS) applies again, and only a stored colour counts as
 // changed. `variant` is the SAVED variant (glass.json, else the live one when nothing is saved): Weather blur
 // (WeatherBlur.qml) is a layer on top that changes only the live variant (`liveVariant`, `weatherOverride`).
-// After every live change managed.lua recolours the group bar (global `blur_variant_changed`: blur on / off and the
-// variant decide its glass fills) and, after a variant change or a colour reset, fills in the theme colours;
-// `Theme.checkGlass()` re-reads the glass test (Theme.glass = solid_glass only).
+// After every live change managed.lua (global `blur_variant_changed`) fills in the theme colours after a variant
+// change or a colour reset.
 Singleton {
     id: ctl
 
@@ -40,8 +39,7 @@ Singleton {
         { id: "heat_shimmer", value: 7,  label: "Heat shimmer", probe: "heat_shimmer:speed",     note: "A rising heat haze. Animated." },
         { id: "acrylic",      value: 8,  label: "Acrylic",      probe: "acrylic:refraction",     note: "Fluent acrylic: curved lens edge, tint and noise." },
         { id: "aurora",       value: 9,  label: "Aurora",       probe: "aurora:speed",           note: "Slow aurora curtains in two colours." },
-        { id: "haze",         value: 10, label: "Haze",         probe: "haze:intensity",         note: "Pearlescent, colour-shifting sheen." },
-        { id: "solid_glass",  value: 11, label: "Solid glass",  probe: "solid_glass:refraction", note: "The fork's liquid glass. Tuned under Glass > Customise." }
+        { id: "haze",         value: 10, label: "Haze",         probe: "haze:intensity",         note: "Pearlescent, colour-shifting sheen." }
     ]
     function variantById(id) { return variants.find(v => v.id === id) }
     function variantByValue(n) { return variants.find(v => v.value === n) }
@@ -266,7 +264,6 @@ Singleton {
     }
     Timer { id: throttle; interval: 40; onTriggered: ctl.flush() }
     property bool queued: false
-    property bool afterVariant: false
     property bool readBack: false        // after a variant change / colour reset: read the theme colours back
     function flush() {
         if (!ready) return
@@ -280,7 +277,6 @@ Singleton {
         unsetColours = []
         let body = ks.length ? luaTable(ks).slice(1, -1) : ""
         if (vd) body = (body ? body + "," : "") + 'variant="' + variant + '"'
-        afterVariant = vd
         readBack = readBack || vd || un.length > 0
         // always: the group bar follows blur on / off and the variant; theme colours only after a variant change / reset
         const after = "{variant=" + vd + (un.length ? ",unset={" + un.map(k => '"' + k + '"').join(",") + "}" : "") + "}"
@@ -293,7 +289,6 @@ Singleton {
         environment: ({ HYPRLAND_INSTANCE_SIGNATURE: GlassTuneCtl.sig })
         stdout: StdioCollector { onStreamFinished: ctl.status = text.trim() === "ok" || text.trim() === "" ? "" : "hyprctl: " + text.trim() }
         onExited: {
-            if (ctl.afterVariant) { ctl.afterVariant = false; Theme.checkGlass() }
             if (ctl.queued) { ctl.queued = false; ctl.flush() }
             else if (ctl.readBack) { ctl.readBack = false; ctl.load() }
         }

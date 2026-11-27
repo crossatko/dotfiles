@@ -4,8 +4,6 @@
 # repo (and, with --cachyos, CachyOS) is added separately by the `repos` stage; no package here depends on it.
 #
 # Not packaged, install by hand (install.sh lists these at the end):
-#   - Hyprland fork (glass compositing, battlestation only): `hyprland` below is the stock build,
-#     the workstation uses it as is. Fork build/install steps live in the fork repo.
 #   - Vadivam icon font: fetched from npm by install.sh into ~/.local/share/fonts/Vadivam/. Brands come from otf-font-awesome.
 #   - omacal (calendar, bar calendar popup): github.com/x3me/omacal, `packaging/aur` PKGBUILD (not in the repos or AUR under that name).
 #   - Paper Mono (default UI/terminal font): ~/.local/share/fonts/ (no package). Obel Mono (optional pick, Settings > Look > Type): fetched by install.sh into ~/.local/share/fonts/obel-mono/.

@@ -26,7 +26,6 @@ M.KINDS = {
 }
 
 -- Palette role and alpha (AARRGGBB, alpha = the option's upstream default) of every colour option of a variant.
--- solid_glass is left out: its tint is already theme-driven (glass.json tint_from_bg).
 M.COLOURS = {
 	aurora = { ["aurora:color1"] = { "accent", 0x29 }, ["aurora:color2"] = { "accent2", 0x7A } },
 	acrylic = { ["acrylic:tint"] = { "accent", 0x14 } },
@@ -55,8 +54,8 @@ end
 -- ---------------------------------------------------------------- decision
 -- Priority order, first match wins. `s` = {kind, temp_c (number|nil), is_day (boolean|nil), aurora (boolean)},
 -- `t` = thresholds. A rule gives the variant and the options the weather sets (an option the user saved explicitly wins).
--- No rule matching = the DEFAULT: solid glass where the running Hyprland has it, else kawase (never the saved variant;
--- that one returns when the weather blur is off).
+-- No rule matching = the DEFAULT: acrylic, the closest stock look to glass (never the saved variant; that one returns
+-- when the weather blur is off).
 M.RULES = {
 	{ name = "thunderstorm", variant = "drops", opts = { ["drops:speed"] = M.SPEED.storm },
 		when = function(s) return M.KINDS.storm[s.kind] == true end },
@@ -73,16 +72,16 @@ M.RULES = {
 	{ name = "overcast", variant = "haze", opts = {},
 		when = function(s) return M.KINDS.overcast[s.kind] == true end },
 	-- a night (clear included) that is not rainy / foggy / overcast (those matched above) with a geomagnetic storm strong enough
-	-- for the latitude; a clear night without one falls through to the default solid glass
+	-- for the latitude; a clear night without one falls through to the default (acrylic)
 	{ name = "aurora night", variant = "aurora", opts = { ["aurora:speed"] = M.SPEED.aurora },
 		when = function(s) return s.is_day == false and s.aurora == true end },
 }
 
-M.DEFAULT = { rule = "default", glass = "solid_glass", plain = "kawase" }
+M.DEFAULT = { rule = "default", variant = "acrylic" }
 
--- Pure: weather state, thresholds, has_solid_glass (the running Hyprland has the solid_glass variant) -> {rule, variant,
--- opts}; nil only for a missing state (no weather effect: the saved blur stays).
-function M.decide(s, t, has_solid_glass)
+-- Pure: weather state, thresholds -> {rule, variant, opts}; nil only for a missing state (no weather effect: the
+-- saved blur stays).
+function M.decide(s, t)
 	if type(s) ~= "table" then
 		return nil
 	end
@@ -96,7 +95,7 @@ function M.decide(s, t, has_solid_glass)
 			return { rule = r.name, variant = r.variant, opts = opts }
 		end
 	end
-	return { rule = M.DEFAULT.rule, variant = has_solid_glass == true and M.DEFAULT.glass or M.DEFAULT.plain, opts = {} }
+	return { rule = M.DEFAULT.rule, variant = M.DEFAULT.variant, opts = {} }
 end
 
 -- ---------------------------------------------------------------- state file

@@ -3,11 +3,9 @@ import QtQuick
 import QtQuick.Layouts
 
 // Settings > Look & feel > Blur: pick any blur variant this Hyprland has (stock v0.57: kawase, frost, ripple, drops, water,
-// fluid jar, prism, heat shimmer, acrylic, aurora, haze; the fork adds solid glass) and tune that variant's options, then
+// fluid jar, prism, heat shimmer, acrylic, aurora, haze) and tune that variant's options, then
 // the options every variant shares in a fold. Table-driven: BlurTuneCtl.variants / .opts describe everything, a new variant
 // or option is a table entry there (and in managed.lua, which re-applies the saved values at config load).
-// The shell's own glass (Theme.glass) is on only for solid glass; with any other variant the cards fall back to the plain
-// translucent fills over the blur, exactly as on stock Hyprland.
 ColumnLayout {
     id: bs
     readonly property var ctl: BlurTuneCtl
@@ -17,14 +15,13 @@ ColumnLayout {
     Timer { id: dragHold; interval: 300 }
     readonly property var cur: ctl.variantById(ctl.variant)
     readonly property var own: ctl.variantOpts(ctl.variant)
-    readonly property bool solid: ctl.variant === "solid_glass"
     spacing: 12
 
     SectionHead {
         title: "Blur"
         Layout.topMargin: 6
         detail: bs.cur ? bs.cur.label : ""
-        InfoTip { text: "The compositor blur behind translucent windows. Variants are Hyprland's own blur styles; some animate and cost GPU. The shell's glass look (lenses, rims) is only on with Solid glass." }
+        InfoTip { text: "The compositor blur behind translucent windows. Variants are Hyprland's own blur styles; some animate and cost GPU." }
         // Weather blur (Settings > Weather) runs another variant on top of the saved one: say so, the page still edits the saved one
         InfoTip {
             objectName: "blur-weather-override"
@@ -91,7 +88,7 @@ ColumnLayout {
             }
         }
         Label {
-            visible: !bs.solid && bs.own.length === 0 && bs.cur !== undefined
+            visible: bs.own.length === 0 && bs.cur !== undefined
             Layout.leftMargin: bs.titleW + 10
             text: "No options of its own: it uses the shared ones below."
             color: Theme.muted; font.pixelSize: Theme.fontCaption
@@ -107,14 +104,6 @@ ColumnLayout {
                 onClicked: bs.ctl.resetGroup(bs.ctl.variant)
             }
             Item { Layout.fillWidth: true }
-        }
-        Label {
-            visible: bs.solid
-            Layout.fillWidth: true
-            Layout.leftMargin: bs.titleW + 10
-            wrapMode: Text.WordWrap
-            text: "Solid glass is tuned under Glass > Customise… above."
-            color: Theme.muted; font.pixelSize: Theme.fontCaption
         }
 
         AdvancedFold {

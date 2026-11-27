@@ -2,7 +2,6 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import Quickshell.Hyprland
 
 // Live view of ~/.config/theme/out/palette.json. theme.py rewrites that file
 // atomically, FileView watches it, so every binding in the shell restyles the
@@ -57,35 +56,15 @@ Singleton {
     readonly property var wallpaperDirs: p.wallpaper_dirs
     readonly property var videoDirs: p.video_dirs && p.video_dirs.length > 0 ? p.video_dirs : [home + "/Videos/wallpapers"]   // video wallpapers (mp4/webm/mkv), see SettingsWallpaper.qml
     readonly property real barOpacity: p.bar_opacity
-    // Glass look: on while the running Hyprland draws decoration:blur:variant solid_glass (the blur fork). Anything else
-    // (stock Hyprland without that variant, kawase, blur off, no hyprctl) keeps the original, more opaque fills, which
-    // the qs-.* layer rule blurs as before. Re-checked on every config reload.
-    property bool glass: false
     // glass the SHELL draws itself (GlassShape: desktop clock, lock clock / date, beads, lock playback slab): it refracts the
     // wallpaper in the shell's own shaders, so it needs no compositor glass (stock Hyprland too). A shader that fails to
     // load still falls back to the flat lettering (GlassShape.refracting). QS_SHELL_GLASS=0 forces the flat look (tests).
     readonly property bool shellGlass: Quickshell.env("QS_SHELL_GLASS") !== "0"
-    property bool glassKnown: false     // false until the first check finished
-    // true when the running Hyprland fades a layer's glass with the layer's own alpha (fork option
-    // decoration:blur:solid_glass:layer_alpha_ref > 0, set by managed.lua when the option exists): a card fading its
-    // opacity then fades its glass too. false (installed build without the option): the glass is drawn at full
-    // strength whatever the card's opacity, so it would stay as a dark empty box after the content has faded and
-    // vanish in one frame (measured 2026-10-21); glassScaleAt() then shrinks the glass instead in the last part.
-    property bool glassFades: false
-    // per-surface glass (Settings > Glass > Surfaces, GlassSurfaces.qml): the running Hyprland knows the `glass` rule
-    // effect (fork option decoration:blur:solid_glass:per_surface exists and is on); the group bar pills / window-frame
-    // glass have their own options (group:groupbar:solid_glass, decoration:blur:solid_glass:border). All false on stock
-    // and on fork builds without them.
-    property bool glassPerSurface: false
-    property bool glassGroupbarOpt: false
-    property bool glassBorderOpt: false
-    // fill alpha of glass cards (popups, OSD, toasts): low enough for the lens / rim to show; else the original fill
-    // Per colour mode (theme.toml [settings] = dark, [settings_light] = light; palette.json carries the active mode's):
-    // card_fill on solid_glass (light: a pale card needs a much stronger fill to keep its dark text readable; theme.py
-    // uses the same value for GTK / Qt windows), plain_fill_min = floor of every fill without solid_glass
-    readonly property real cardFill: glass ? p.card_fill : Math.max(Math.min(1, barOpacity + 0.3), p.plain_fill_min)
-    // fill alpha of the bar container: like the cards on glass, else the bar_opacity setting over the plain blur
-    readonly property real barFill: glass ? cardFill : Math.max(barOpacity, p.plain_fill_min)
+    // fill alpha of cards and popups (the qs-.* layer rule blurs what is behind): bar_opacity plus a margin, floored by the
+    // theme's plain_fill_min (theme.toml [settings] = dark, [settings_light] = light; palette.json carries the active mode's)
+    readonly property real cardFill: Math.max(Math.min(1, barOpacity + 0.3), p.plain_fill_min)
+    // fill alpha of the bar container: the bar_opacity setting over the blur
+    readonly property real barFill: Math.max(barOpacity, p.plain_fill_min)
 
     // Text drawn straight on the wallpaper (a bar without backdrop, Settings > Bar "transparent when flush"): the
     // wallpaper is the same in both modes, so light mode's dark text would vanish on a dark wallpaper. In light mode
@@ -139,29 +118,6 @@ Singleton {
         readonly property color green: root.tone(root.green, 0.16, 0.28, 1)
         readonly property color yellow: root.tone(root.yellow, 0.16, 0.26, 1)
         readonly property color overlay: root.tone(root.overlay, 0.6, 0.8, 0.5)
-    }
-    function checkGlass() { glassProbe.running = true }
-    Process {
-        id: glassProbe
-        command: ["hyprctl", "-j", "--batch", "getoption decoration:blur:enabled ; getoption decoration:blur:variant ; getoption decoration:blur:solid_glass:layer_alpha_ref ; getoption decoration:blur:solid_glass:per_surface ; getoption group:groupbar:solid_glass ; getoption decoration:blur:solid_glass:border"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const en = /"decoration:blur:enabled",\s*"(?:bool|int)":\s*(true|1)\b/.test(text)
-                const va = /"decoration:blur:variant",\s*"int":\s*(\d+)/.exec(text)
-                root.glass = en && va !== null && va[1] === "11"      // 11 = solid_glass
-                const rf = /"decoration:blur:solid_glass:layer_alpha_ref",\s*"float":\s*([\d.eE+-]+)/.exec(text)
-                root.glassFades = rf !== null && parseFloat(rf[1]) > 0
-                root.glassPerSurface = /"decoration:blur:solid_glass:per_surface",\s*"(?:bool|int)":\s*(true|1)\b/.test(text)
-                root.glassGroupbarOpt = /"option":\s*"group:groupbar:solid_glass"/.test(text)
-                root.glassBorderOpt = /"option":\s*"decoration:blur:solid_glass:border"/.test(text)
-                root.glassKnown = true
-            }
-        }
-        onExited: root.glassKnown = true
-    }
-    Connections {
-        target: Hyprland
-        function onRawEvent(event) { if (event.name === "configreloaded") root.checkGlass() }
     }
     readonly property int barBorder: p.bar_border
 
@@ -279,14 +235,13 @@ Singleton {
     readonly property int popupEaseClose: Motion.easeExit
     readonly property int popupEaseMove: popupEaseOpen
     // Glass of a card in open / close motion at progress t (1 = open), as a scale of the card's glass region about its
-    // centre (Glass.qml `glassScale`). With a fading glass (glassFades) always 1: the glass fades with the card. Without
-    // it the glass cannot fade, so below t = glassTailFrom (content <= 15 % visible) the region shrinks instead,
+    // centre (Glass.qml `glassScale`). The blur region cannot fade with the card, so below t = glassTailFrom (content <= 15 % visible) the region shrinks instead,
     // linearly in time for the cubic curves (cube roots), down to nothing at t = 0.005 (Glass.qml drops a region
     // below opacity 0.004 anyway: ending there left a 30 % box that vanished at once, measured), so the last glass
     // frame is a tiny one rather than the full card vanishing at once.
     readonly property real glassTailFrom: 0.15
     function glassScaleAt(t) {
-        if (glassFades || t >= glassTailFrom) return 1
+        if (t >= glassTailFrom) return 1
         const a = Math.cbrt(Math.max(0, t)), e = Math.cbrt(0.005)
         return Math.max(0, (a - e) / (Math.cbrt(glassTailFrom) - e))
     }
@@ -308,7 +263,7 @@ Singleton {
     function alpha(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
 
     // first read is synchronous, so shape defaults (bar_floating, rounding, gap) are right on the first frame
-    Component.onCompleted: { paletteFile.text(); checkGlass(); Qt.callLater(() => root.fadeReady = true) }
+    Component.onCompleted: { paletteFile.text();Qt.callLater(() => root.fadeReady = true) }
 
     FileView {
         id: paletteFile
@@ -347,7 +302,6 @@ Singleton {
         property var wallpaper_dirs: []
         property var video_dirs: []
         property real bar_opacity: 0.55
-        property real card_fill: 0.3
         property real plain_fill_min: 0
         property var dark: ({})        // light mode only: the dark palette's text colours (darkInk)
         property var wall_ink: ({})    // light mode only: {"*" | connector: {top, bottom: "light" | "dark"}} (inkOn)

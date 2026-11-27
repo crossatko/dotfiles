@@ -1,13 +1,12 @@
 import QtQuick
 import QtQuick.Effects
 
-// The rim of a card when the compositor draws no glass (Theme.glass false: stock Hyprland, another blur variant): a
+// The rim of a card (the compositor only blurs behind it): a
 // 1 px line along the card's rounded outline, lit on the side facing the light and faint on the far side, so a flat
 // card still reads as a lit pane instead of glass taken away. Light direction = Settings > Glass "Light angle", strength
 // = "Flat card edge" (GlassTuneCtl.effective: light_angle, edge; 0 = off). No shader of its own: a rotated gradient
 // masked to the outline (MultiEffect), rendered again only when the size, radius or those values change.
-// Place it inside the card: `GlassEdge { anchors.fill: parent; radius: parent.radius }`. With the compositor's glass
-// it is not drawn (the compositor's rim is the edge then).
+// Place it inside the card: `GlassEdge { anchors.fill: parent; radius: parent.radius }`.
 Item {
     id: e
     property real radius: 0
@@ -15,7 +14,7 @@ Item {
     readonly property real strength: Math.max(0, Math.min(1, gv.edge ?? 0))
     readonly property real angle: gv.light_angle ?? 135
     readonly property bool lightBg: Theme.bg.hslLightness > 0.5
-    visible: !Theme.glass && strength > 0 && width > 2 && height > 2
+    visible: strength > 0 && width > 2 && height > 2
 
     // vertical gradient whose top end points at the light: lit (white) -> nothing -> a faint counter light
     Item {

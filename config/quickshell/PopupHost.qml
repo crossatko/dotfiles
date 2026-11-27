@@ -139,11 +139,9 @@ PanelWindow {
         readonly property real pad: Theme.pad
         readonly property bool isGlassItem: true
         readonly property bool atTop: Popups.edgeOf(host.modelData.name) === "top"
-        // Glass: the card's glass region is the card itself (Glass.qml maps it through the Scale / Translate below, so
-        // it grows / slides with the card every frame). Its STRENGTH follows the card's opacity only on a compositor
-        // whose solid_glass honours the layer's content alpha (the fork patch "glass alpha from layer content", see
-        // AGENTS.md "Popups, motion and animations"); on the current build the glass cannot fade, so its region shrinks away in the last part of the
-        // motion instead (glassScale below, Theme.glassScaleAt).
+        // Blur region: the card itself (Glass.qml maps it through the Scale / Translate below, so it grows / slides
+        // with the card every frame). The blur cannot fade with the card's opacity, so the region shrinks away in the
+        // last part of the motion instead (glassScale below, Theme.glassScaleAt).
         // bar edge: past the bar (incl. a floating bar's CURRENT gap, so it follows the compact animation) plus popupGap; other sides: `side` from the screen
         // edge (docked keeps the old 8 px, floating lines up with the bar's gapOut)
         readonly property real inset: Popups.cardInsetOf(host.modelData)
@@ -170,10 +168,10 @@ PanelWindow {
         color: Theme.alpha(Theme.bg, Theme.cardFill)
         border.width: 1
         border.color: Theme.edge
-        GlassEdge { anchors.fill: parent; radius: parent.radius }   // the rim without the compositor's glass
+        GlassEdge { anchors.fill: parent; radius: parent.radius }   // the card's rim
 
         opacity: Math.max(0, Math.min(1, host.t))
-        // glass region scale (Glass.qml): 1, except the last part of the motion on a compositor whose glass cannot fade
+        // blur region scale (Glass.qml): 1, except the last part of the motion
         readonly property real glassScale: Theme.glassScaleAt(host.t)
         // fade-in/out as one flattened texture (no text-over-background double blending), only while opening/closing
         layer.enabled: (openAnim.running || closeAnim.running) && !host.morphing

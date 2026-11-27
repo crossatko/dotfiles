@@ -16,10 +16,10 @@ Singleton {
 
     function near(a, b, tol) { return Math.abs(a - b) <= tol }
 
-    // ---- Glass style (GlassTuneCtl: the solid_glass keys, same values for light and dark; the tint is the dark
+    // ---- Glass style (GlassTuneCtl: the glass keys, same values for light and dark; the tint is the dark
     // mode's, light mode keeps "from the theme background" with the preset's absorption) ----
     readonly property var glass: [
-        { id: "clear",   name: "Clear",   // = the fork's built-in defaults
+        { id: "clear",   name: "Clear",   // = GlassTuneCtl's defaults
           v: { refraction: 28, bulb: 48, depth: 1, edge_curve: 1, aberration: 0.05, light_angle: 135, specular_intensity: 1, specular_power: 48, sheen: 0.14, clarity: 1, frost: 3, darkening: 0.35, saturation: 1.25 }, tint: 0x14EEF5FF },
         { id: "frosted", name: "Frosted",
           v: { refraction: 14, bulb: 48, depth: 0.6, edge_curve: 1, aberration: 0.02, light_angle: 135, specular_intensity: 0.6, specular_power: 48, sheen: 0.2, clarity: 0.55, frost: 10, darkening: 0.4, saturation: 1.1 }, tint: 0x30EEF5FF },
@@ -39,7 +39,7 @@ Singleton {
     readonly property string glassCurrent: { const v = GlassTuneCtl.values; const p = glass.find(p => glassMatches(p, v)); return p ? p.id : "custom" }
     function applyGlass(id) {
         const p = glass.find(p => p.id === id)
-        if (!p || !GlassTuneCtl.editable) return false
+        if (!p) return false
         for (const k of Object.keys(p.v)) GlassTuneCtl.set(k, p.v[k])
         if (GlassTuneCtl.loadedMode === "light") {
             // keep the theme colour, take the preset's absorption

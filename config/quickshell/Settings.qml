@@ -23,7 +23,6 @@ import Quickshell.Wayland
 FloatingWindow {
     id: win
 
-    // glassOnly pages exist only while the running Hyprland draws the solid_glass blur (Theme.glass)
     // Every page: its 1-3 primary choices first (ChoiceRow / PresetCards with previews, presets in Presets.qml, hardly any
     // words: a label, a value badge, an InfoTip for a technical note), then an AdvancedFold ("Customise…") with the
     // detailed rows, and a PageReset at the end.
@@ -42,7 +41,7 @@ FloatingWindow {
     ]
     // page ids of earlier versions (scripts, muscle memory) -> where that setting lives now
     readonly property var oldPages: ({ appearance: "look", animations: "look", glass: "look" })
-    readonly property var pages: allPages.filter(p => !p.glassOnly || Theme.glass)
+    readonly property var pages: allPages
     readonly property var glassCtl: GlassTuneCtl       // instantiates the controller (and its `glasstune` IPC target) with the shell
     property string page: "look"
     property var pageMemory: ({})                   // page id -> object handed to a page's `memory` hook (session only)
@@ -164,10 +163,10 @@ FloatingWindow {
         readonly property bool isGlassItem: true
         anchors.fill: parent
         radius: Theme.radius
-        color: Theme.alpha(Theme.bg, Theme.glass ? Theme.cardFill : 0.85)   // glass behind it (Glass.qml); without solid_glass: blurred by the qs-modal window rule
+        color: Theme.alpha(Theme.bg, 0.85)   // blurred by the qs-modal window rule
         border.width: 1
         border.color: Theme.alpha(Theme.overlay, 0.5)
-        GlassEdge { anchors.fill: parent; radius: parent.radius }   // the rim without the compositor's glass
+        GlassEdge { anchors.fill: parent; radius: parent.radius }   // the card's rim
         RimLight { anchors.fill: parent; radius: parent.radius; z: 1 }   // the rim near the pointer catches a light
 
         Keys.onEscapePressed: win.close()    // keys a focused page leaves unhandled bubble up to here

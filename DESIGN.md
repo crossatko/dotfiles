@@ -19,9 +19,9 @@ holds the rules of the look.
 - **The wallpaper is part of it.** The shell draws it (`WallpaperLayer`, background layer; a change cross-fades over
   `Motion.emphasisMs`), glass cards refract it, the flat bar's ink adapts to it (`BarInk`). "What does this monitor show"
   = `Wallpaper.pathFor(screen)` (or `LockWallpapers.stillFor`, which delegates), never a re-derivation. The look must hold on a
-  bright, a dark and a busy wallpaper, in light and dark mode, with every glass preset and on stock Hyprland (no glass).
-  Stock has no compositor glass (`Theme.glass`: cards fall back to fills + `GlassEdge`), but the shell's own glass (clocks,
-  beads, lock slab, lenses: `Theme.shellGlass`) is the same there: it refracts the wallpaper in the shell's shaders.
+  bright, a dark and a busy wallpaper, in light and dark mode, with every glass preset and every blur variant.
+  Hyprland has no compositor glass: cards are fills + `GlassEdge` over the blur, and the shell's own glass (clocks,
+  beads, lock slab, lenses: `Theme.shellGlass`) refracts the wallpaper in the shell's shaders.
 
 ## 2. Tokens
 

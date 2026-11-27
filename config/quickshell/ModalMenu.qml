@@ -116,10 +116,10 @@ PanelWindow {
             Translate { y: win.animated ? -(1 - win.t) * Theme.popupSlidePx : 0 }
         ]
         radius: Theme.radius
-        color: Theme.alpha(Theme.bg, Theme.glass ? Theme.cardFill : 0.85)   // glass behind it (Glass.qml); without solid_glass: blurred by the qs-.* layer rule
+        color: Theme.alpha(Theme.bg, 0.85)   // blurred by the qs-.* layer rule
         border.width: 1
         border.color: Theme.edge
-        GlassEdge { anchors.fill: parent; radius: parent.radius }   // the rim without the compositor's glass
+        GlassEdge { anchors.fill: parent; radius: parent.radius }   // the card's rim
 
         MouseArea { anchors.fill: parent }   // clicks on the card don't reach the close-scrim
         RimLight { anchors.fill: parent; radius: parent.radius; z: 1 }   // the rim near the pointer catches a light

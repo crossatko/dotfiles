@@ -11,7 +11,7 @@ local alt = "MOD5" -- right Alt only (input.lua maps it to AltGr); left Alt goes
 local exec = hl.dsp.exec_cmd
 
 -- bind(keys, desc, action[, opts]): `desc` becomes the bind's `description`, which the Quickshell cheat sheet
--- (launcher section `binds`, SUPER + /) lists. Supported by both the fork and stock Hyprland.
+-- (launcher section `binds`, SUPER + /) lists.
 local bind = function(keys, desc, action, opts)
 	local key_str
 	if type(keys) == "table" then

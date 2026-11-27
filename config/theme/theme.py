@@ -969,21 +969,18 @@ class prof:
                 pass
 
 
-# GTK4 / libadwaita glass (templates/gtk4.css). The window glass behind a GTK window is drawn by the compositor with
-# the SAME tint / darkening / saturation as the shell's glass cards (Settings > Glass, glass.json; measured: identical
-# pixels for the same fill), so the CSS never repeats them: it only paints the shell's card fill (Theme.bg at
-# Theme.cardFill) and theme.toml adds per-part offsets on top. Tint / darkening changes then reach running GTK apps
-# live, through the compositor. libadwaita paints sidebars, views and headerbars ON TOP of the window background
-# (chrome), so each layer's own alpha is what is left to reach its target: 1 - (1 - effective) / (1 - chrome).
+# GTK4 / libadwaita glass (templates/gtk4.css). The blur behind a GTK window is the compositor's plain blur, so the CSS
+# only paints a translucent base fill (Theme.bg at the bar's alpha) and theme.toml adds per-part offsets on top.
+# libadwaita paints sidebars, views and headerbars ON TOP of the window background (chrome), so each layer's own alpha
+# is what is left to reach its target: 1 - (1 - effective) / (1 - chrome).
 GTK_GLASS_DEFAULTS = {"chrome": 0.0, "header": 0.05, "sidebar": 0.05, "view": 0.15, "popover": 0.5, "dialog": 0.55}
 # Glass knobs kept per light / dark mode: dark reads them from [settings], light ONLY from [settings_light] (never from
 # [settings]), so tweaking one mode never changes the other. Missing light keys fall back to LIGHT_GLASS_DEFAULTS.
-#   card_fill       base fill of shell cards / GTK / Qt windows on a solid_glass host (Theme.qml cardFill)
-#   plain_fill_min  without solid_glass: floor of the bar / card / window fill (nothing lightens a plain blur)
-GLASS_KEYS = ("card_fill", "plain_fill_min", "bar_opacity", "gtk_glass", "gtk_glass_fill", "gtk_glass_chrome",
+#   plain_fill_min  floor of the bar / card / window fill (nothing lightens a plain blur)
+GLASS_KEYS = ("plain_fill_min", "bar_opacity", "gtk_glass", "gtk_glass_fill", "gtk_glass_chrome",
               "gtk_glass_header", "gtk_glass_sidebar", "gtk_glass_view", "gtk_glass_popover", "gtk_glass_dialog",
               "gtk_glass_control", "brave_glass_alpha")
-LIGHT_GLASS_DEFAULTS = {"card_fill": 0.72, "plain_fill_min": 0.88}
+LIGHT_GLASS_DEFAULTS = {"plain_fill_min": 0.88}
 
 
 def mode_cfg(cfg, mode):
@@ -997,33 +994,17 @@ def mode_cfg(cfg, mode):
 GTK_GLASS_CONTROL = 0.07   # pathbar / entries / buttons in bars: fg at this alpha, like the shell's Btn (hover x2)
 
 
-def hypr_solid_glass():
-    """Same test as Quickshell's Theme.glass: blur enabled and decoration:blur:variant == solid_glass (11)."""
-    try:
-        r = subprocess.run(["hyprctl", "-j", "--batch", "getoption decoration:blur:enabled ; getoption decoration:blur:variant"],
-                           capture_output=True, text=True, timeout=3)
-        en = re.search(r'"decoration:blur:enabled",\s*"(?:int|bool)":\s*(\w+)', r.stdout)
-        va = re.search(r'"decoration:blur:variant",\s*"int":\s*(\d+)', r.stdout)
-        return bool(en and en.group(1) in ("1", "true") and va and va.group(1) == "11")
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
-def gtk_glass_alphas(s, glass=None, mode=None):
+def gtk_glass_alphas(s, mode=None):
     clamp = lambda x: min(1.0, max(0.0, float(x)))
-    if glass is None:
-        glass = hypr_solid_glass()
-    # Base fill (window / chrome). solid_glass host: the shell card fill (Theme.qml cardFill 0.3), the compositor glass
-    # does the tint / darkening. Plain blur (stock Hyprland): the shell's card fill there is bar_opacity + 0.3 = 0.85,
-    # which plus the offsets made Nautilus' file view fully opaque (0.85 + 0.15) and the rest near-opaque, so plain
-    # blur uses the bar's own alpha (bar_opacity: the bar sits on the same blur). theme.toml gtk_glass_fill overrides.
+    # Base fill (window / chrome). Plain blur: the shell's card fill is bar_opacity + 0.3 = 0.85, which plus the offsets
+    # made Nautilus' file view fully opaque (0.85 + 0.15) and the rest near-opaque, so GTK / Qt windows use the bar's
+    # own alpha (bar_opacity: the bar sits on the same blur). `s` is already resolved for the mode (mode_cfg);
+    # plain_fill_min is light mode's floor (nothing lightens a plain blur, the pale fill has to cover it).
+    # theme.toml gtk_glass_fill overrides.
     if "gtk_glass_fill" in s:
         card = clamp(s["gtk_glass_fill"])
     else:
-        if glass:   # `s` is already resolved for the mode (mode_cfg): card_fill is that mode's
-            card = clamp(s.get("card_fill", 0.3))
-        else:   # plain_fill_min: light mode's floor (no glass tint lightens a plain blur, the pale fill has to cover it)
-            card = max(clamp(s.get("bar_opacity", 0.55)), clamp(s.get("plain_fill_min", 0)))
+        card = max(clamp(s.get("bar_opacity", 0.55)), clamp(s.get("plain_fill_min", 0)))
     eff = {k: clamp(card + float(s.get(f"gtk_glass_{k}", d))) for k, d in GTK_GLASS_DEFAULTS.items()}
     on = bool(s.get("gtk_glass", True))
     if not on:
@@ -1051,9 +1032,9 @@ def gtk_glass_alphas(s, glass=None, mode=None):
     return out
 
 
-# Outputs whose alphas depend on the RUNNING compositor (gtk_glass_alphas: solid_glass or not), so they differ per host.
-# They go to out/host/ (git-ignored), not out/: committed, a render on the glass host (card fill 0.3) reached the other
-# hosts with every pull and left GTK / Qt windows nearly see-through over plain blur until the next local render.
+# Outputs built from the glass alphas (gtk_glass_alphas). They go to out/host/ (git-ignored), not out/: an older render
+# with another card fill reached other hosts with every pull and left GTK / Qt windows nearly see-through over plain
+# blur until the next local render.
 HOST_OUT = OUT / "host"
 HOST_TEMPLATES = {"gtk3.css", "gtk4.css", "kvantum.kvconfig", "brave-glass.css"}
 
@@ -4542,14 +4523,14 @@ def render_all(pal, cfg, mode=None, dark=None):
           "bar_floating": bool(s.get("bar_floating", False)),
           "smart_gaps": bool(s.get("smart_gaps", True)),
           "bar_border": s.get("bar_border", 0), "bar_opacity": s.get("bar_opacity", 0.55),
-          "card_fill": s.get("card_fill", 0.3), "plain_fill_min": s.get("plain_fill_min", 0),
+          "plain_fill_min": s.get("plain_fill_min", 0),
           "accent_pick": s.get("accent_pick", PICKS[0])}
     light = {}
     if mode == "light" and dark and not DEFAULT_MODE:
         light = {"dark": {k: dark[k] for k in INK_KEYS}, "wall_ink": wall_inks(wp, pal, dark)}
     write_atomic(OUT / "palette.json", json.dumps({"wallpaper": wp, "wallpaper_dirs": dirs, "video_dirs": [tilde(d) for d in video_dirs(cfg)] if DEFAULT_MODE else video_dirs(cfg), "mode": mode, **ui, **pal, **light}, indent=2) + "\n")
     # fill alphas of this mode for Hyprland (hypr/hyprland/theme.lua: group bar tabs, same rules as Theme.qml barFill)
-    fills = "".join(f'  {k} = {float(ui[k])},\n' for k in ("bar_opacity", "card_fill", "plain_fill_min"))
+    fills = "".join(f'  {k} = {float(ui[k])},\n' for k in ("bar_opacity", "plain_fill_min"))
     lua = "return {\n" + f'  wallpaper = "{wp}",\n  rounding = {ui["rounding"]},\n' + fills + "".join(f'  {k} = "{v}",\n' for k, v in pal.items()) + "}\n"
     write_atomic(OUT / "palette.lua", lua)
     render_omarchy(pal, mode, extra, rendered, wp)   # last: it copies the wallpaper and makes a preview (the shell need not wait)

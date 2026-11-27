@@ -7,7 +7,7 @@ import Quickshell.Io
 // picks the blur variant. Nothing is decided here: this singleton only writes the state file and pokes Hyprland.
 //   Weather.qml (answer, switch, thresholds) -> weather-blur.json (next to glass.json, QS_WEATHER_BLUR_FILE overrides)
 //   -> `hyprctl eval weather_blur_apply()` -> managed.lua + blurweather.lua (pure, tested) decide the variant (a weather rule,
-//   else the default: solid glass where Hyprland has it, else kawase) and apply it ON TOP of the saved glass.json blur,
+//   else the default: acrylic) and apply it ON TOP of the saved glass.json blur,
 //   which is never written. Switch off / weather unavailable = the file says enabled:false
 //   and the saved blur (else settings.lua's) is applied again. A config reload re-reads the same file (managed.lua).
 //   {"version":1,"enabled":true,"at":<epoch s>,"kind":"rain","tempC":12.5,"isDay":false,"aurora":false,"coldC":0,"hotC":28}
@@ -85,7 +85,6 @@ Singleton {
         environment: ({ HYPRLAND_INSTANCE_SIGNATURE: GlassTuneCtl.sig })
         stdout: StdioCollector {}
         onExited: {
-            Theme.checkGlass()         // Theme.glass is true for solid_glass only: re-read after a variant change
             if (wb._queued) { wb._queued = false; wb.apply() }
             else wb.applied()
         }

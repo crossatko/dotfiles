@@ -1,16 +1,12 @@
 #version 440
 // Slider lens (Slider.qml): draws a captured card (ShaderEffectSource of the whole card, hidden while this runs) as is,
-// except inside a small round lens (squircle / circle, 1:1), where it is refracted with the optics of the compositor's
-// solid_glass (Hyprland fork, solidglassfinish.frag) and the SAME Settings > Glass values, so the lens matches the
-// popup glass: bend (refraction, bulb, depth, edge_curve), chromatic split (aberration), frost / clarity, specular
+// except inside a small round lens (squircle / circle, 1:1), where it is refracted with the shell's glass optics and the
+// Settings > Glass values (the same as the other shell-drawn glass): bend (refraction, bulb, depth, edge_curve), chromatic split (aberration), frost / clarity, specular
 // rim / counter rim / sheen / inner shadow (light_angle, specular_intensity, specular_power, sheen).
-// Not applied: tint, darkening, saturation. Those act on the BACKDROP, and the lens sits inside the card's own
-// compositor glass region, which already applies them to the wallpaper behind the card; the shell content is drawn
-// on top of that glass untinted, so the lens keeps it untinted too (applying them again would double them, and the
-// absorption of a dark tint would black out the slider).
-// Differences to the compositor: the shell's own premultiplied sRGB pixels, not linear light; the bend of a bead is
-// refraction * depth * (bulb share) capped at 0.75 x the bulb (the compositor's sqrt share and 1.5 x cap pull the
-// track to the rim of a 28 px lens), plus a centre magnification from depth. Plus a soft drop shadow. Sizes in item px.
+// Not applied: tint, darkening, saturation. Those act on the BACKDROP; the shell content is drawn untinted, so the lens
+// keeps it untinted too (the absorption of a dark tint would black out the slider).
+// Premultiplied sRGB pixels, not linear light; the bend of a bead is refraction * depth * (bulb share) capped at
+// 0.75 x the bulb (a sqrt share and 1.5 x cap pull the track to the rim of a 28 px lens), plus a centre magnification from depth. Plus a soft drop shadow. Sizes in item px.
 // Build: /usr/lib/qt6/bin/qsb --qt6 -o sliderlens.frag.qsb sliderlens.frag
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;

@@ -53,7 +53,7 @@ PanelWindow {
     readonly property bool atTop: place.atTop
 
     screen: Quickshell.screens[0]
-    visible: Theme.glass ? motion.shown : open
+    visible: motion.shown   // itemsOnly glass: the blur region shrinks with the card (glassScale), so the close can play
     OpenMotion {
         id: motion
         open: pill.open
@@ -97,7 +97,6 @@ PanelWindow {
         function status(): string {
             return "svc=" + pill.svc + " look=" + pill.look + " open=" + pill.open + " words=" + pill.words + " text=" + pill.shownText.length
                 + " screen=" + place.screenName + " edge=" + (pill.atTop ? "top" : "bottom") + " inset=" + place.edgeInset
-                + " left=" + place.left + " margin=" + place.margin + " reserved=" + JSON.stringify(place.reserved) + " window=" + pill.width + "x" + pill.height + " dots=" + card.dots.width + "x" + card.dots.height + " glass=" + Theme.glass
-        }
+                + " left=" + place.left + " margin=" + place.margin + " reserved=" + JSON.stringify(place.reserved) + " window=" + pill.width + "x" + pill.height + " dots=" + card.dots.width + "x" + card.dots.height        }
     }
 }

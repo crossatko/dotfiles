@@ -1,7 +1,7 @@
 import QtQuick
 
 // A small info glyph (circled i by default; a lock / warning glyph for a disabled or unavailable thing) whose `text`
-// shows as a tooltip while hovered: the place for the rare technical note (needs a border, needs the fork build, where a
+// shows as a tooltip while hovered: the place for the rare technical note (needs a border, where a
 // value is saved) so the page itself stays visual. The bubble lives on the window's content item (above every row,
 // never clipped by the page's Flickable), right-aligned under the glyph, kept inside the window (TipBubble).
 Item {

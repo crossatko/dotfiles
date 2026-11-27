@@ -21,5 +21,5 @@ Rectangle {
     color: Theme.alpha(Theme.bg, Theme.cardFill)
     border.width: 1
     border.color: Theme.edge
-    GlassEdge { anchors.fill: parent; radius: parent.radius }   // the rim without the compositor's glass
+    GlassEdge { anchors.fill: parent; radius: parent.radius }   // the card's rim
 }
