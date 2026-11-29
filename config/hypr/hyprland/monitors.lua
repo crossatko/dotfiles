@@ -92,6 +92,29 @@ end
 hl.monitor(monitor1)
 hl.monitor(monitor2)
 
+-- iPad as a third screen (scripts/ipad-session.sh + scripts/ipad-session.lua). The headless output IPAD exists
+-- ONLY while a Sunshine iPad session runs: `ipad-session.sh on` creates it, `off` removes it. This rule never
+-- creates anything (a monitor rule for an absent output is inert); it is here because a `hyprctl reload`
+-- (scripts/pip-fix.lua runs one for every PiP window) drops the mode/position that was set at runtime.
+-- 11" iPad Air: 2360x1640 at scale 2 = a 1180x820 logical screen, centred below the primary monitor.
+local ipad
+if host.is_battlestation then
+	local pw, ph = monitor1.mode:match("^(%d+)x(%d+)")
+	local px, py = monitor1.position:match("^(-?%d+)x(-?%d+)$")
+	local ps = monitor1.scale or 1.0
+	local scale = 2
+	local mw, mh = 2360, 1640
+	if pw and px then
+		ipad = {
+			output = "IPAD",
+			mode = mw .. "x" .. mh .. "@60",
+			position = string.format("%dx%d", math.floor(px + (pw / ps - mw / scale) / 2 + 0.5), math.floor(py + ph / ps + 0.5)),
+			scale = scale,
+		}
+		hl.monitor(ipad)
+	end
+end
+
 -- The TV's HDMI hot-plug-detect stays asserted even when the physical set is
 -- powered off (see steam-tv-dim.lua), so it must start disabled on every
 -- config load/reload -- otherwise this unconditional registration re-enables
@@ -124,4 +147,5 @@ return {
 	primary = monitor1,
 	secondary = monitor2,
 	tv = tv,
+	ipad = ipad,
 }

@@ -15,6 +15,7 @@ pcall(require, "hyprland.herdr-fill") -- workspace 4: a lone Herdr window fills 
 -- Scripts
 require("scripts.pip-fix")
 require("scripts.pip-orientation")
+require("scripts.ipad-session") -- before pip-reserve: it defines ipad_session(), pip-reserve skips the windows it owns
 require("scripts.pip-reserve")
 require("scripts.tv")
 require("scripts.steam-tv-dim")

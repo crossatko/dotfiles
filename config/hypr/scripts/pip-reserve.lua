@@ -208,7 +208,12 @@ local function box(mon)
 	}
 end
 
+local ipad_session_mod = require("scripts.ipad-session")
+
 local function is_video_window(window)
+	if ipad_session_mod.owns(window) then
+		return false -- on the iPad output while an iPad session runs (scripts/ipad-session.lua)
+	end
 	return window.title == "Picture in picture"
 		or window.initial_class == "mpv"
 		or (window.class == "org.quickshell" and type(window.title) == "string" and window.title:find("^Twitch %- ") ~= nil)
