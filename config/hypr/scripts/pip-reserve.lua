@@ -216,6 +216,7 @@ local function is_video_window(window)
 	end
 	return window.title == "Picture in picture"
 		or window.initial_class == "mpv"
+		or window.initial_class == "gta6linux"
 		or (window.class == "org.quickshell" and type(window.title) == "string" and window.title:find("^Twitch %- ") ~= nil)
 end
 
@@ -328,6 +329,7 @@ local round_rules = {}
 for i, m in ipairs({
 	{ title = "^(Picture in picture)$" },
 	{ initial_class = "^(mpv)$" },
+	{ initial_class = "^(gta6linux)$" },
 	{ class = "^(org\\.quickshell)$" },
 }) do
 	m.pin = true

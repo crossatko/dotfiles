@@ -50,6 +50,19 @@ if is_battlestation then
 		size = "1588 893",
 		match = { initial_class = "^(mpv)$" },
 	})
+
+	-- gta6linux: same pinned box as PiP and mpv (also listed in scripts/pip-reserve.lua is_video_window)
+	hl.window_rule({
+		name = "cb-gta6linux",
+		float = true,
+		pin = true,
+		opaque = true,
+		no_dim = true,
+		monitor = monitor2.output,
+		move = "(monitor_w-1588) (monitor_h-933)",
+		size = "1588 893",
+		match = { initial_class = "^(gta6linux)$" },
+	})
 elseif is_workstation then
 	-- Placement (monitor/move/size) is handled dynamically in scripts/pip-orientation.lua
 	-- based on the video's aspect ratio. Pinning also happens there, AFTER the
