@@ -1,5 +1,6 @@
 -- iPad session (Battlestation): while a Sunshine session streams the headless output IPAD to the iPad, the browser
--- Picture-in-picture window, the Twitch player and gta6linux go to that output and fill it (fullscreen). Driven by
+-- Picture-in-picture window and the Twitch player go to that output and fill it (fullscreen); gta6linux stays in its
+-- box on the secondary monitor (pip-reserve.lua). Driven by
 -- scripts/ipad-session.sh (Sunshine app prep-cmd: `on` creates the output and calls ipad_session(true), `off` calls
 -- ipad_session(false) and removes the output). The output rule is in hyprland/monitors.lua.
 --
@@ -63,7 +64,6 @@ local function is_target(window)
 	end
 	local title = window.title
 	return title == "Picture in picture"
-		or window.initial_class == "gta6linux"
 		or (window.class == "org.quickshell" and type(title) == "string" and title:find("^Twitch %- ") ~= nil)
 end
 

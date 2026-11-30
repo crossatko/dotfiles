@@ -1,7 +1,6 @@
 #!/bin/bash
 # iPad session switch for Sunshine (app prep-cmd: do = "on", undo = "off"). Creates / removes the headless output
-# IPAD and flips the mode in Hyprland (scripts/ipad-session.lua: PiP, Twitch player and gta6linux fullscreen on the
-# iPad).
+# IPAD and flips the mode in Hyprland (scripts/ipad-session.lua: PiP and Twitch player fullscreen on the iPad).
 #   ipad-session.sh on|off
 # Sunshine runs this from its own environment, so the Hyprland instance is looked up here, not inherited: the
 # instance whose monitors include the real primary one (description contains $IPAD_SESSION_PRIMARY, default the
