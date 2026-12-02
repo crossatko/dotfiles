@@ -5,9 +5,8 @@
 -- keeps showing the game as "running" the entire time, since that's tied to
 -- the launch tree actually exiting, not just the game's own window closing.
 --
--- Own copy of is_game_window rather than shared with scripts/steam-tv-dim.lua
--- (same pattern as scripts/tv-manual-connect.lua): this only ever needs to
--- notice a game window closing, nothing else about it.
+-- Own copy of is_game_window rather than shared with scripts/steam-tv-dim.lua:
+-- this only ever needs to notice a game window closing, nothing else about it.
 local function is_game_window(win)
 	return (win.class or ""):match("^steam_app_%d+$") ~= nil
 end

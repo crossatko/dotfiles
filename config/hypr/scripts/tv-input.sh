@@ -14,7 +14,8 @@ LOCK="$LOCK_DIR/tv-input.lock"
 action="$1"
 
 # Multiple independent triggers (Big Picture's own window.open event and the
-# reachability poller's transition detection) can legitimately fire around
+# resync that tv-wake-and-resync.sh, started by on-wake.sh or the
+# gamescope scripts, calls) can legitimately fire around
 # the same moment -- without this, two near-simultaneous invocations send
 # two concurrent adb commands (adb shares one server process across every
 # call on this machine), and the TV's input framework has been observed

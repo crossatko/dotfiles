@@ -93,22 +93,33 @@ end
 -- however long the OS takes to time out an unreachable host (many seconds),
 -- and since this runs inside Hyprland's own Lua execution, a direct network
 -- call previously froze the entire compositor while the TV was off. Instead
--- read scripts/tv-input-poll.sh's cached result -- a local file read/stat,
--- never touching the network from here -- treating anything older than 10s
--- (a few missed 3s poll cycles) as unreliable and defaulting to unreachable.
-local function is_tv_reachable()
+-- read the state file (`reachable`: 1 or 0) that nothing polls: it is written
+-- only by event-driven scripts -- tv-wake-and-resync.sh (1 once the TV answers
+-- after a wake, 0 when it never did) and tv-sleep.sh (0) -- a local file
+-- read/stat, never touching the network from here. A missing file means 0.
+-- `max_age` (seconds, optional) additionally requires that the file was
+-- written that recently: the "1" is only a trusted fact for a short while
+-- after tv-wake-and-resync.sh verified it, because nothing watches the TV
+-- turning off by itself.
+local VERIFIED_MAX_AGE = 120
+
+local function is_tv_reachable(max_age)
 	local path = os.getenv("HOME") .. "/.local/state/androidtv-remote/reachable"
 	local p = io.popen(
 		'f="'
 			.. path
-			.. '"; if [ -f "$f" ] && [ $(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) )) -lt 10 ]; then cat "$f"; else echo 0; fi'
+			.. '"; if [ -f "$f" ]; then echo "$(cat "$f") $(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) ))"; else echo "0 0"; fi'
 	)
 	if not p then
 		return false
 	end
-	local out = (p:read("*a") or ""):gsub("%s+", "")
+	local out = p:read("*a") or ""
 	p:close()
-	return out == "1"
+	local state, age = out:match("(%S+)%s+(%d+)")
+	if state ~= "1" then
+		return false
+	end
+	return max_age == nil or tonumber(age) < max_age
 end
 
 -- Used to go through hl.send_shortcut (a synthesized ALT+e/ALT+z keypress,
@@ -120,7 +131,7 @@ end
 -- focus can drift apart without an actual keypress through the real input
 -- pipeline. But hl.send_shortcut is nil outside a native event callback --
 -- exactly the context hypr_tv_dim_force_resync() runs in when invoked via
--- `hyprctl eval` from tv-wake-and-resync.sh/tv-input-poll.sh -- so this
+-- `hyprctl eval` from tv-wake-and-resync.sh -- so this
 -- silently no-opped every time enable_tv_monitor() ran from there, leaving
 -- the TV correctly on the right workspace/monitor but never actually
 -- focused (confirmed live: gamescope's window is native Wayland, not
@@ -181,9 +192,7 @@ end
 -- process heuristic: a leftover/orphaned "steam -tenfoot" process can outlive
 -- the session it belonged to (seen in practice), and matching on process
 -- flags alone falsely kept treating that as still active. It's also the
--- literal trigger the user wants -- entering/leaving Big Picture -- so
--- manually enabling the TV for something else is left alone rather than
--- fought.
+-- literal trigger the user wants -- entering/leaving Big Picture.
 --
 -- Matches on initial_class/initial_title, not the current class/title:
 -- rules.lua's own pre-existing Big Picture rule does the same, because the
@@ -311,17 +320,21 @@ local function sync_dim_state()
 		-- right back at it, fighting the user's own action.
 		disable_tv_monitor()
 		tv = false
-	elseif big_picture and not reachable and not tv then
-		-- Never was connected (e.g. Big Picture just opened while the TV
-		-- was already off): proactively wake it rather than just giving
-		-- up. Fires a detached background script (never blocking here --
-		-- a raw network call inside Hyprland's own Lua execution already
-		-- froze the whole compositor once) that just sends a WoL packet --
-		-- nothing more. Detecting when the TV actually comes back online
-		-- and completing enable/dim/switch is entirely tv-input-poll.sh's
-		-- job; this script used to ALSO do that itself, which raced with
-		-- the poller's own transition-triggered resync and left the TV's
-		-- input framework in limbo (confirmed via debug logging).
+	elseif big_picture and not tv and not is_tv_reachable(VERIFIED_MAX_AGE) then
+		-- Never was connected, or nobody verified the TV recently (e.g. Big
+		-- Picture just opened while the TV was off): proactively wake it
+		-- rather than just giving up. Fires a detached background script
+		-- (never blocking here -- a raw network call inside Hyprland's own
+		-- Lua execution already froze the whole compositor once). The
+		-- script sends the WoL packet, waits (bounded) for the TV to answer
+		-- over ADB, writes the `reachable` file and calls
+		-- hypr_tv_dim_force_resync(true) once; that call lands in the
+		-- enable branch below. This script must not ALSO drive the
+		-- enable/switch itself: two overlapping triggers raced and left the
+		-- TV's input framework in limbo (confirmed via debug logging). The
+		-- script holds a lock, so repeated window events while it waits are
+		-- harmless. (on-wake.sh starts the same script, and bare resyncs
+		-- from elsewhere are idempotent, so they do not add a second switch.)
 		hl.exec_cmd("bash ~/.config/hypr/scripts/tv-wake-and-resync.sh >/dev/null 2>&1 &")
 	elseif big_picture and reachable and not tv then
 		enable_tv_monitor()
@@ -341,21 +354,6 @@ local function sync_dim_state()
 
 	set_gate_reason("tv=" .. tostring(tv) .. ", big_picture=" .. tostring(big_picture))
 
-	-- A TV connected purely via tv-manual-connect.lua (physically switching
-	-- input to HDMI2 outside of any Big Picture session) is a different
-	-- owner than this dimming state machine -- confirmed live that without
-	-- this guard, hypr_tv_dim_force_resync() (fired on every reachability
-	-- transition, including a plain poller restart) treated "tv enabled,
-	-- big_picture not running" as stale leftover state and forced it back
-	-- off (switch_tv_input("home") via apply_restore below, then
-	-- disable_tv_monitor()), fighting a manual connection it never owned.
-	-- tv-manual-connect.lua's own hypr_tv_set_manual_connect(false) already
-	-- disables the output itself once the physical input actually moves off
-	-- HDMI2, so nothing here needs to duplicate that.
-	if hypr_tv_is_manual_connect_active and hypr_tv_is_manual_connect_active() then
-		return
-	end
-
 	if dimmed ~= false then
 		apply_restore(dimmed == true, tv)
 		dimmed = false
@@ -368,7 +366,7 @@ end
 
 -- Deliberately event-driven only (no polling timer, no monitor.added/removed
 -- hooks): those would re-run this on every unrelated window/monitor event
--- and fight a manual TV enable done outside of a Big Picture session. Gated
+-- instead of only on Big Picture changes. Gated
 -- to Steam's main window class so entering/leaving Big Picture (and quitting
 -- Steam entirely) is the only thing that triggers a change.
 hl.on("hyprland.start", sync_dim_state)
@@ -447,14 +445,18 @@ hl.on("window.open", function()
 	hl.timer(ensure_game_on_workspace, { timeout = 500, type = "oneshot" })
 end)
 
--- Called externally via `hyprctl eval` from scripts/on-wake.sh. A sleep/wake
--- cycle can silently drift real hardware state (ddcutil brightness, DRM
--- output enablement) out from under the `dimmed` flag, so this forces a
--- full recompute instead of relying on the flag's last-known value, which
--- the regular edge-triggered sync_dim_state() would otherwise trust and
--- skip re-applying.
-function hypr_tv_dim_force_resync()
-	debug_log("hypr_tv_dim_force_resync CALLED (via hyprctl eval)")
-	dimmed = nil
+-- Called via `hyprctl eval` from scripts/tv-wake-and-resync.sh (with
+-- reapply=true, after it verified the TV answers), scripts/on-wake.sh and
+-- monitors.lua. A sleep/wake cycle can silently drift real hardware state
+-- (ddcutil brightness, DRM output enablement, the TV's input) out from under
+-- the `dimmed` flag, so a forced resync recomputes instead of trusting the
+-- flag. Without `reapply` it is idempotent: when the dim is already applied
+-- and the TV output is connected during Big Picture, it changes nothing, so
+-- a second caller cannot start a second overlapping tv-input.sh hdmi2.
+function hypr_tv_dim_force_resync(reapply)
+	debug_log("hypr_tv_dim_force_resync CALLED (via hyprctl eval) reapply=" .. tostring(reapply))
+	if reapply or not (dimmed == true and is_tv_connected() and is_big_picture_active()) then
+		dimmed = nil
+	end
 	sync_dim_state()
 end

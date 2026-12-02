@@ -118,12 +118,12 @@ end
 -- The TV's HDMI hot-plug-detect stays asserted even when the physical set is
 -- powered off (see steam-tv-dim.lua), so it must start disabled on every
 -- config load/reload -- otherwise this unconditional registration re-enables
--- it regardless of whether a Big Picture session (steam-tv-dim.lua) or a
--- manual connect (tv-manual-connect.lua) actually warrants it, which is what
--- a plain `hyprctl reload` used to do. Built as a separate table, not by
--- adding `disabled` to `tv` itself: both of those enable paths spread
--- `monitors.tv`'s fields over their own `disabled = false` default, and a
--- `disabled` key on `tv` would clobber that back to true.
+-- it regardless of whether a Big Picture session (steam-tv-dim.lua)
+-- actually warrants it, which is what a plain `hyprctl reload` used to do.
+-- Built as a separate table, not by adding `disabled` to `tv` itself: the
+-- enable path (steam-tv-dim.lua) spreads `monitors.tv`'s fields over its own
+-- `disabled = false` default, and a `disabled` key on `tv` would clobber that
+-- back to true.
 local tv_initial = { disabled = true }
 for k, v in pairs(tv) do
 	tv_initial[k] = v

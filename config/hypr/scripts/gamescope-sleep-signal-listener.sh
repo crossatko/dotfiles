@@ -181,14 +181,16 @@ gdbus monitor --system --dest org.freedesktop.login1 2>>"$DEBUG_LOG" | while IFS
 			if [ -e "$MARKER" ]; then
 				echo "$(date +%s.%N) SIGNAL-LISTENER marker present, firing wake+input" >>"$DEBUG_LOG"
 				# First, and backgrounded: the three TV calls below are
-				# synchronous and tv-wake-and-resync.sh's own retry loop can
-				# take ~130s worst case, so anything sequenced after them may
-				# as well not fire at all. Nothing here depends on the TV
+				# synchronous and tv-wake-and-resync.sh's WoL retry loop can
+				# take ~30s worst case (it would add up to ~90s more for the
+				# ADB wait and resync, which TV_WAKE_NO_RESYNC=1 skips here:
+				# tv-input.sh below does the switching), so anything
+				# sequenced after them may as well not fire at all. Nothing here depends on the TV
 				# actually being awake -- gamescope is already displaying again
 				# by this point, which is what active:true is reporting.
 				/home/kreejzak/.config/hypr/scripts/gamescope-webhook-notify.sh true &
 				WEBHOOK_PID=$!
-				/home/kreejzak/.config/hypr/scripts/tv-wake-and-resync.sh
+				TV_WAKE_NO_RESYNC=1 /home/kreejzak/.config/hypr/scripts/tv-wake-and-resync.sh
 				/home/kreejzak/.config/hypr/scripts/tv-input.sh wakeup
 				/home/kreejzak/.config/hypr/scripts/tv-input.sh hdmi2
 				echo "$(date +%s.%N) SIGNAL-LISTENER wake+input done" >>"$DEBUG_LOG"

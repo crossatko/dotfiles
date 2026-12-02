@@ -1,23 +1,60 @@
 #!/bin/bash
-# Sends a WoL magic packet to wake the TV. Detecting when it actually comes
-# back online and completing the enable/dim/input-switch sequence is
-# entirely tv-input-poll.sh's job (it's already polling every 2s and fires
-# hypr_tv_dim_force_resync() itself on a confirmed reachability transition).
+# Sends a WoL magic packet to wake the TV, waits (bounded, no background
+# loop) for it to answer over ADB, records that in the `reachable` state file
+# that steam-tv-dim.lua reads, and then calls hypr_tv_dim_force_resync(true)
+# once to complete the enable/dim/input-switch sequence.
 #
-# This script used to ALSO independently wait for reachability and call
-# hypr_tv_dim_force_resync() itself -- which raced with the poller's own
-# transition-triggered call (both firing within ~1s of each other in
-# practice, confirmed via debug logging), causing two overlapping/racing
-# tv-input.sh hdmi2 invocations (adb shares one server process across every
-# call) that left the TV's own input framework in limbo -- dumpsys tv_input
-# reported no active session at all afterward, and the TV visibly sat on
-# its home screen instead of HDMI2. Sending the packet here and letting the
-# poller do everything else, exactly once, fixes that.
+# One switch at a time matters: two overlapping triggers raced in the past,
+# causing two racing tv-input.sh hdmi2 invocations (adb shares one server
+# process across every call) that left the TV's own input framework in limbo
+# -- dumpsys tv_input reported no active session at all afterward, and the TV
+# visibly sat on its home screen instead of HDMI2. So this script is the only
+# path that forces a re-apply (steam-tv-dim.lua, on-wake.sh and monitors.lua
+# call a bare resync that changes nothing when the dim is already applied,
+# and on-wake.sh starts this script rather than resyncing itself). A lock
+# makes a second concurrent run exit at once (the first one resyncs).
+#
+# TV_WAKE_NO_RESYNC=1 (set by gamescope-sleep-signal-listener.sh, which
+# drives tv-input.sh itself right after) sends the WoL packets only: no ADB
+# wait, no state file, no resync.
 
 MAC="7c:01:3e:f4:0b:6c"
 TV_ADB="192.168.0.128:5555"
-DEBUG_LOG="$HOME/.local/state/androidtv-remote/poll-debug.log"
-mkdir -p "$(dirname "$DEBUG_LOG")"
+STATE_DIR="$HOME/.local/state/androidtv-remote"
+REACHABLE_FILE="$STATE_DIR/reachable"
+DEBUG_LOG="$STATE_DIR/poll-debug.log"
+# How long to wait for the TV to answer over ADB after the WoL loop, in
+# one-second-ish steps (each step also costs up to a 2s adb connect timeout).
+WAIT_STEPS=30
+mkdir -p "$STATE_DIR"
+
+# Cap the debug log: it is appended to by every TV script, so once it passes
+# ~5 MB keep only the newest lines. Truncating in place (not mv) keeps the
+# inode, so appenders holding it open stay valid.
+trim_debug_log() {
+	local size
+	size=$(stat -c %s "$DEBUG_LOG" 2>/dev/null || echo 0)
+	if [ "$size" -gt 5242880 ]; then
+		tail -n 20000 "$DEBUG_LOG" >"$DEBUG_LOG.tmp" && cat "$DEBUG_LOG.tmp" >"$DEBUG_LOG"
+		rm -f "$DEBUG_LOG.tmp"
+	fi
+}
+trim_debug_log
+
+exec 202>"$STATE_DIR/tv-wake-and-resync.lock"
+flock -n 202 || {
+	echo "$(date +%s.%N) WOL another wake-and-resync is running, exiting" >>"$DEBUG_LOG"
+	exit 0
+}
+
+# Resolved fresh (not inherited): this script also runs from systemd units
+# and long-lived listeners whose environment may carry a stale or missing
+# HYPRLAND_INSTANCE_SIGNATURE. `hyprctl instances -j` reads the live control
+# sockets, so it targets whichever compositor is running right now. Empty =
+# no live compositor (e.g. a gamescope-only session): nothing to resync.
+current_instance_signature() {
+	hyprctl instances -j 2>/dev/null | jq -r 'sort_by(.time) | last | .instance // empty'
+}
 
 # Called right after a system resume, when this machine's own network
 # interface hasn't necessarily reconnected yet -- the driver/link needs to
@@ -67,8 +104,8 @@ done
 # fail fast and fall through to sending, which is correct -- that is the case
 # WoL is actually for.
 tv_awake() {
-	timeout 2 adb connect "$TV_ADB" >/dev/null 2>&1 || return 1
-	timeout 5 adb -s "$TV_ADB" shell dumpsys power 2>/dev/null |
+	timeout 2 adb connect "$TV_ADB" 202>&- >/dev/null 2>&1 || return 1
+	timeout 5 adb -s "$TV_ADB" shell dumpsys power 202>&- 2>/dev/null |
 		grep -q 'mWakefulness=Awake'
 }
 
@@ -81,3 +118,31 @@ for i in $(seq 1 10); do
 	echo "$(date +%s.%N) WOL[$i] $out" >>"$DEBUG_LOG"
 	sleep 1
 done
+
+# Wait (bounded) for the TV to answer over ADB, then record it and resync
+# once. A TV that never answers is recorded as unreachable and gets no resync
+# (nothing to enable); the next Big Picture window event tries again.
+# 202>&-: adb's background server must not inherit (and keep holding) the lock.
+if [ -n "$TV_WAKE_NO_RESYNC" ]; then
+	exit 0
+fi
+
+tv_reachable=0
+for i in $(seq 1 "$WAIT_STEPS"); do
+	if timeout 2 adb connect "$TV_ADB" 202>&- >/dev/null 2>&1; then
+		tv_reachable=1
+		break
+	fi
+	sleep 1
+done
+
+echo "$tv_reachable" >"$REACHABLE_FILE"
+if [ "$tv_reachable" = 1 ]; then
+	echo "$(date +%s.%N) WOL TV reachable, firing resync once" >>"$DEBUG_LOG"
+	sig="$(current_instance_signature)"
+	if [ -n "$sig" ]; then
+		HYPRLAND_INSTANCE_SIGNATURE="$sig" hyprctl eval 'hypr_tv_dim_force_resync(true)' >/dev/null 2>&1
+	fi
+else
+	echo "$(date +%s.%N) WOL TV never became reachable, no resync" >>"$DEBUG_LOG"
+fi

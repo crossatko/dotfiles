@@ -603,6 +603,11 @@ config/aerospace karabiner swiftbar  macOS only
 `config/systemd/README.md` is authoritative (WAYLAND_DISPLAY must be UNSET in the rootful gamescope session; wake-source and delay-inhibitor notes). TV scripts:
 `config/hypr/scripts/tv*.lua`, `tv-*.sh`, `steam-*.lua`, `gamescope-*`; read their headers. `steam-tv-dim.lua`/`steam-streaming.lua` re-apply the palette
 wallpaper to hyprpaper on TV resyncs.
+Nothing polls the TV. `~/.local/state/androidtv-remote/reachable` (1/0, read by `steam-tv-dim.lua`) is written only by `tv-wake-and-resync.sh` (after a
+bounded ADB wait; it also calls `hypr_tv_dim_force_resync(true)` once, the only path that forces a re-apply; bare resyncs are idempotent; `on-wake.sh`
+starts it while Big Picture runs; the gamescope listener sets `TV_WAKE_NO_RESYNC=1` to send WoL only) and `tv-sleep.sh` (0). Caveats: the state is re-checked
+only on a wake run or a resume, so a TV switched off by its remote mid-session stays "on" until then, and leaving Big Picture may send KEYCODE_HOME to an
+off TV; there is no manual-connect (TV output follows Big Picture only). Never call `adb` from Hyprland's Lua.
 
 ## Shell, url-router
 
