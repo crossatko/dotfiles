@@ -6,7 +6,10 @@
 # The TV drops its network interface entirely in standby, so this only works
 # while the TV is already on -- there is no way to wake it from here.
 
-TV=192.168.0.128:5555
+# TV_ADB (host:port) lives in the git-ignored tv.local: this repo is public.
+[ -f "$HOME/.config/hypr/tv.local" ] && . "$HOME/.config/hypr/tv.local"
+[ -n "$TV_ADB" ] || { echo "tv-input: TV_ADB missing in ~/.config/hypr/tv.local" >&2; exit 1; }
+TV="$TV_ADB"
 HDMI2_INPUT_ID='com.tcl.tvinput/.TvPassThroughService/HW16'
 LOCK_DIR="$HOME/.local/state/androidtv-remote"
 LOCK="$LOCK_DIR/tv-input.lock"

@@ -9,7 +9,10 @@
 # steam-tv-dim.lua reads (nothing polls the TV, so this is how that file
 # learns the TV went off through this path).
 
-TV=192.168.0.128:5555
+# TV_ADB (host:port) lives in the git-ignored tv.local: this repo is public.
+[ -f "$HOME/.config/hypr/tv.local" ] && . "$HOME/.config/hypr/tv.local"
+[ -n "$TV_ADB" ] || { echo "tv-sleep: TV_ADB missing in ~/.config/hypr/tv.local" >&2; exit 1; }
+TV="$TV_ADB"
 STATE_DIR="$HOME/.local/state/androidtv-remote"
 
 timeout 3 adb connect "$TV" >/dev/null 2>&1 && timeout 3 adb -s "$TV" shell input keyevent KEYCODE_SLEEP >/dev/null 2>&1

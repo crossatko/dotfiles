@@ -18,8 +18,10 @@
 # drives tv-input.sh itself right after) sends the WoL packets only: no ADB
 # wait, no state file, no resync.
 
-MAC="7c:01:3e:f4:0b:6c"
-TV_ADB="192.168.0.128:5555"
+# TV_ADB (host:port) and TV_MAC live in the git-ignored tv.local: this repo is public.
+[ -f "$HOME/.config/hypr/tv.local" ] && . "$HOME/.config/hypr/tv.local"
+[ -n "$TV_ADB" ] && [ -n "$TV_MAC" ] || { echo "tv-wake-and-resync: TV_ADB/TV_MAC missing in ~/.config/hypr/tv.local" >&2; exit 1; }
+MAC="$TV_MAC"
 STATE_DIR="$HOME/.local/state/androidtv-remote"
 REACHABLE_FILE="$STATE_DIR/reachable"
 DEBUG_LOG="$STATE_DIR/poll-debug.log"
