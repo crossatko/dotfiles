@@ -22,6 +22,8 @@ import Quickshell.Io
 //     "Remove from favourites" (`twitch-qs-mpv fav toggle <login>` prints on|off; the row is updated in place, no reload, launcher stays open;
 //     a failure leaves the row as is and shows a notification; a successful toggle is remembered in favPending until the section opens
 //     again, so a slower follows run cannot show the old state). Favourite rows (`favorite: true` in the --json row) show a star in Launcher.qml.
+//     With an app that has `add` (probe: `twitch-qs-mpv --help` has a line starting `  add <login>` = twAdd) LIVE channel rows get "Add to multi view" (`twitch-qs-mpv add <login>`, detached
+//     like watch; the app opens the player or adds a tile). The launcher stays open ("keep"); a notification after `add` exits says "Added <login>" or the error, so several channels can be added in a row.
 //   screenshot / record: the former standalone menus. Rows start hypr/scripts/screenshot.sh <mode> /
 //     screenrec.sh <mode> --fps N --format F --audio-source off|desktop|mic|both. The launcher closes first (Launcher.runItem sets
 //     shown=false before run()), and the script starts after a short sleep so the layer is unmapped before slurp /
@@ -103,6 +105,7 @@ QtObject {
     property var twFavList: []                      // lowercase logins from `fav list` (probe)
     property var favPending: ({})                   // login -> bool, set by a successful toggle, cleared when the section opens
     property bool twFav: false                      // the installed app has the `fav` command
+    property bool twAdd: false                      // the installed app has the `add` command (its --help lists `  add <login>`)
     property bool twVods: false                     // the installed app has the `vods` command (bin/twitch-qs-vods next to twitch-qs-mpv)
     property string vodLogin: ""                    // non-empty = the nested "Past broadcasts" level of the twitch section is open
     property string vodName: ""
@@ -126,7 +129,7 @@ QtObject {
         else if (name === "sound-input") { inRows = []; inError = ""; inLoading = true; inProc.running = false; inProc.running = true }
         else if (name === "twitch") {
             leaveVods()
-            twitchRows = []; twitchError = ""; twitchLoading = true; twProbed = false; twVods = false; twFav = false; twFavList = []; favPending = ({})
+            twitchRows = []; twitchError = ""; twitchLoading = true; twProbed = false; twVods = false; twFav = false; twAdd = false; twFavList = []; favPending = ({})
             twitchProc.running = false; twitchTextProc.running = false; twitchProbe.running = false; twitchProbe.running = true
         }
     }
@@ -301,10 +304,11 @@ QtObject {
         return { id: "sec:twitch:login", name: "Log in to Twitch", subtitle: label, kind: "twitch-login", source: "",
                  glyph: "", transient: true, private: true }
     }
-    function twitchActions(fav) {
+    function twitchActions(fav, live) {
         const a = [{ id: "twitch-vods", label: twAppPath !== "" ? "Past broadcasts" : "Past broadcasts (browser)", glyph: "\ue22f" }]   // circle-play
         if (twFav && twAppPath !== "") a.push(fav ? { id: "twitch-fav", label: "Remove from favourites", glyph: "\ue6a6" }   // star-minus
                                                   : { id: "twitch-fav", label: "Add to favourites", glyph: "\ue6a7" })      // star-plus
+        if (twAdd && twAppPath !== "" && live) a.push({ id: "twitch-add", label: "Add to multi view", glyph: "\ue173" })   // columns-2 (live channels only)
         return a
     }
     // favourite state of a login: a toggle made in this session wins, else the follows field, else the app's `fav list`
@@ -317,7 +321,7 @@ QtObject {
         return { id: "sec:twitch:" + login, name: name, subtitle: sub, kind: "twitch", source: live ? "Live" : "",
                  avatar: avatar || "", avatarLive: live,    // local profile picture path ("" = generic glyph); full colour only while live
                  glyph: "", iconColor: live ? "red" : "muted", transient: true, private: true, login: login,
-                 favorite: fav === true, actions: twitchActions(fav === true) }
+                 favorite: fav === true, actions: twitchActions(fav === true, live) }
     }
     // returns the rows, or null when the text is not a JSON array (an older twitch-qs-follows)
     function parseTwitchJson(text) {
@@ -362,18 +366,18 @@ QtObject {
     property var twitchProbe: Process {
         command: ["sh", "-c",
             "for t in twitch-qs-mpv twitch-qs-follows; do p=; if [ -x \"$1/$t\" ]; then p=\"$1/$t\"; else p=$(command -v \"$t\"); fi; printf '%s=%s\\n' \"$t\" \"$p\"; " +
-            "if [ \"$t\" = twitch-qs-mpv ] && [ -n \"$p\" ]; then d=$(dirname \"$(readlink -f \"$p\")\"); [ -x \"$d/twitch-qs-vods\" ] && echo vods=1; l=$(timeout 5 \"$p\" fav list 2>/dev/null) && { echo fav=1; printf 'favlist=%s\\n' \"$(printf '%s' \"$l\" | tr '\\n' ',')\"; }; fi; done; " +
+            "if [ \"$t\" = twitch-qs-mpv ] && [ -n \"$p\" ]; then d=$(dirname \"$(readlink -f \"$p\")\"); [ -x \"$d/twitch-qs-vods\" ] && echo vods=1; timeout 5 \"$p\" --help 2>/dev/null | grep -q '^  add <login>' && echo add=1; l=$(timeout 5 \"$p\" fav list 2>/dev/null) && { echo fav=1; printf 'favlist=%s\\n' \"$(printf '%s' \"$l\" | tr '\\n' ',')\"; }; fi; done; " +
             "printf 'mpv=%s\\n' \"$(command -v mpv)\"", "sh", src.twitchDir]
         stdout: StdioCollector { id: tpOut }
         onExited: code => {
-            let app = "", fol = "", mpv = "", vods = false, fav = false, favs = []
+            let app = "", fol = "", mpv = "", vods = false, fav = false, add = false, favs = []
             for (const l of tpOut.text.split("\n")) {
                 const i = l.indexOf("=")
                 if (i < 0) continue
                 const k = l.slice(0, i), v = l.slice(i + 1).trim()
-                if (k === "twitch-qs-mpv") app = v; else if (k === "twitch-qs-follows") fol = v; else if (k === "mpv") mpv = v; else if (k === "vods") vods = v === "1"; else if (k === "fav") fav = v === "1"; else if (k === "favlist") favs = v.split(",").filter(x => x !== "")
+                if (k === "twitch-qs-mpv") app = v; else if (k === "twitch-qs-follows") fol = v; else if (k === "mpv") mpv = v; else if (k === "vods") vods = v === "1"; else if (k === "fav") fav = v === "1"; else if (k === "add") add = v === "1"; else if (k === "favlist") favs = v.split(",").filter(x => x !== "")
             }
-            src.twAppPath = app; src.twFollowsPath = fol; src.twMpv = mpv !== ""; src.twVods = vods; src.twFav = fav; src.twFavList = favs; src.twProbed = true
+            src.twAppPath = app; src.twFollowsPath = fol; src.twMpv = mpv !== ""; src.twVods = vods; src.twFav = fav; src.twAdd = add; src.twFavList = favs; src.twProbed = true
             if (fol !== "") twitchProc.running = true
             else { src.twitchLoading = false; src.updated() }
         }
@@ -623,7 +627,7 @@ QtObject {
     function setFavorite(login, on) {
         const k = login.toLowerCase()
         favPending[k] = on
-        twitchRows = twitchRows.map(r => r.kind === "twitch" && String(r.login).toLowerCase() === k ? Object.assign({}, r, { favorite: on, actions: twitchActions(on) }) : r)
+        twitchRows = twitchRows.map(r => r.kind === "twitch" && String(r.login).toLowerCase() === k ? Object.assign({}, r, { favorite: on, actions: twitchActions(on, r.source === "Live") }) : r)
         updated()
     }
     property var favProc: Process {
@@ -640,6 +644,14 @@ QtObject {
         if (id === "twitch-fav") {
             if (!twFav || twAppPath === "" || favLogin !== "" || item.kind !== "twitch" || !/^[a-z0-9_]{2,25}$/.test(String(item.login || "").toLowerCase())) return false
             favLogin = String(item.login).toLowerCase(); favProc.running = true
+            return "keep"
+        }
+        if (id === "twitch-add") {
+            const login = String(item.login || "")
+            if (!twAdd || twAppPath === "" || item.kind !== "twitch" || item.source !== "Live" || !/^[A-Za-z0-9_]{2,25}$/.test(login)) return false
+            // `add` returns once the player took the channel (or was started), so the toast reports the real result
+            Quickshell.execDetached(["sh", "-c", 'if err=$(env TWITCH_QS_FONT="$1" "$2" add "$3" 2>&1); then notify-send -a Launcher Twitch "Added $3 to multi view"; '
+                                     + 'else notify-send -a Launcher -u critical Twitch "Could not add $3: ${err:-error}"; fi', "sh", src.font, twAppPath, login])
             return "keep"
         }
         if (id !== "twitch-vods" || item.kind !== "twitch" || !/^[A-Za-z0-9_]{1,25}$/.test(item.login || "")) return false
