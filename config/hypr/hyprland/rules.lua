@@ -355,23 +355,6 @@ hl.window_rule({ name = "whatsapp", workspace = "7", match = { class = "^(brave-
 hl.window_rule({ name = "messages", workspace = "7", match = { class = "^(brave-messages\\.google\\.com__-Default)$" } })
 hl.window_rule({ name = "signal", workspace = "7", match = { class = "^(org\\.signal\\.Signal)$" } })
 
--- Herdr desktop app on workspace 4. The app asks for fullscreen when it restored that state and that would cover the bar, so
--- the request is suppressed (this list replaces the global "maximize" one); SUPER+F still works. herdr-fill.lua floats a lone
--- Herdr at the monitor size under the bar and tags it "herdr-fill"; the tag squares it (no rounding or border). Tiled, it looks
--- like any other window.
-hl.window_rule({
-	name = "herdr-app",
-	suppress_event = "fullscreen maximize",
-	match = { class = "^(herdr-app)$", workspace = "4" },
-})
-hl.window_rule({
-	name = "herdr-app-lone",
-	rounding = 0,
-	border_size = 0,
-	no_shadow = true,
-	match = { class = "^(herdr-app)$", tag = "herdr-fill" },
-})
-
 hl.window_rule({
 	name = "tuifin-mpv",
 	workspace = "11",
