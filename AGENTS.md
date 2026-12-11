@@ -85,7 +85,7 @@ config/launcher/  script commands (commands/) + Jellyfin helper (jellyfin/); con
 config/dictation/ local push-to-talk dictation service (whisper.cpp worker, engine, unix socket control, wtype): README.md
 config/diacritics/ local Czech diacritics service (llama.cpp llama-server on demand, unix socket) + the `diacritics run` key flow (wl-clipboard, Hyprland send_shortcut): README.md
 config/systemd/user units + README (gamescope session); config/librepods/ AirPods daemon build (README); config/vm-guest guest clipboard bridge
-config/ kitty ghostty alacritty nvim zellij herdr nautilus opencode fastfetch wivrn firefox brave-flags.conf
+config/ kitty ghostty alacritty nvim zellij herdr herdr-app nautilus opencode fastfetch wivrn firefox brave-flags.conf
 config/aerospace karabiner swiftbar  macOS only
 ```
 
@@ -137,7 +137,7 @@ config/aerospace karabiner swiftbar  macOS only
   wallpaper switch changes no tracked file).
 - `bin/theme-seed` fills a missing `out/` only on machines without `theme.local.toml` (fresh clone, Mac); elsewhere the hooks run `theme.py render`
   (`THEME_RENDER_SKIP=1` skips). herdr has no include: edits to its settings need `theme.py render`.
-- Herdr desktop app: `deploy_herdr_app()` writes `~/.config/herdr-app/themes/wall.json`, `layouts/shell.json` and `mods/shell-<name>/` (patched copies of the shipped mods: square corners, flat tabs; popups stay round) if that dir exists, never settings.json. The app hot-reloads them; the copies follow an app update only at the next render. Its window is always opaque: no per-pixel transparency.
+- Herdr desktop app (if `~/.config/herdr-app` exists; never settings.json): `deploy_herdr_app()` writes `themes/wall.json`, `layouts/shell.json` and `mods/shell-<name>/`, a mirror of each shipped `sheet-tabs`/`sheet-side`/`files`/`changes` mod (square corners except dots and round buttons, popups/menus stay round, flat bottom tab line; regex patches in `HERDR_APP_PATCHES`, a patch that stops matching after an app update prints a warning; a failed mod keeps the old shell.json). `install.sh` links `keys.json` (zellij-style modal keys) and `mods/zellij-modes` (keys + mode indicator) from `config/herdr-app/`: edit them there. Layout: no pane header, tabs + indicator in one 26px bottom row, sidebar footer 26px, no gaps. `theme.py herdr-app` renders all of `out/` and deploys only these. The app hot-reloads the copies; they follow an app update at the next render; pick the layout with `layout.switch shell`. Transparent window (`window_blur`, root fill `bg_alt` at 90%, theme `background` fully transparent, `terminal_opacity` 0): Herdr also paints its Settings dropdowns with `background`, so they are see-through too (no layout fix). The font size is left to Herdr's Settings (a layout `font_size` would win over it).
 - Layout defaults in `theme.toml [settings]` drive Quickshell only; Hyprland's own values are hand-written in `hypr/hyprland/theme.lua`/`settings.lua`: keep in
   sync.
 - Hyprland group bar (`group.groupbar` in `settings.lua`, values in `theme.lua` `M.groupbar` / `groupbar_colors` /

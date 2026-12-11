@@ -904,6 +904,11 @@ stage_links() {
     link "$CONFIG_DIR/$app" "$HOME/.config/$app"
   done
   link "$CONFIG_DIR/herdr-automatic-rename" "$HOME/.config/herdr-automatic-rename"
+  # Herdr desktop app: only the files that are ours (its other files are written by the app); only once the app made its home
+  if [ -d "$HOME/.config/herdr-app" ]; then
+    link "$CONFIG_DIR/herdr-app/keys.json" "$HOME/.config/herdr-app/keys.json"
+    link "$CONFIG_DIR/herdr-app/mods/zellij-modes" "$HOME/.config/herdr-app/mods/zellij-modes"
+  fi
   # Pi: only the non-secret files, one by one (auth.json, sessions, caches stay local); Pi reads ~/.pi/agent, not ~/.config
   link "$CONFIG_DIR/pi/settings.json" "$HOME/.pi/agent/settings.json"
   link "$CONFIG_DIR/pi/models.json" "$HOME/.pi/agent/models.json"

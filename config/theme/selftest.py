@@ -599,8 +599,9 @@ def herdr_app_problems(pal, mode):
             bad.append("layout: theme/titlebar")
         else:
             mods = set(re.findall(r'"mod": "([^"]+)"', text))
-            if mods != {f"shell-{m}" for m in theme.HERDR_APP_MODS}:
-                bad.append(f"layout mods {sorted(mods)} != HERDR_APP_MODS")
+            ours = {m.parent.name for m in (theme.HERDR_APP_SRC / "mods").glob("*/main.js")}   # our own mods (linked by install.sh)
+            if mods != {f"shell-{m}" for m in theme.HERDR_APP_MODS} | ours:
+                bad.append(f"layout mods {sorted(mods)} != HERDR_APP_MODS + config/herdr-app/mods")
     return bad
 
 
@@ -615,7 +616,7 @@ with tempfile.TemporaryDirectory() as d:
 
 
 # ---- herdr-app mod patch (theme.herdr_app_patch): corners zeroed, status dots kept, self-opening by name follows the copy,
-# a pattern that is gone is a no-op
+# a pattern that is gone warns and leaves the text
 _src = ('div().size(6).rounded(3).bg(t.dim) div().size(7).mx(3).flex_none().rounded(4) div().rounded_full() '
         'h_flex().h(28).rounded(8) div().rounded_bl(6) div().size(18).flex_none().rounded(5) div().size(26).rounded(6) '
         'openOverlay({ mod: "agents", kind: "popup" }) openOverlay({ mod: "menu" })')
@@ -623,8 +624,10 @@ _out = theme.herdr_app_patch("agents", _src)
 _want = ('div().size(6).rounded(3).bg(t.dim) div().size(7).mx(3).flex_none().rounded(4) div().rounded_full() '
          'h_flex().h(28).rounded(0) div().rounded_bl(0) div().size(18).flex_none().rounded(0) div().size(26).rounded(0) '
          'openOverlay({ mod: "shell-agents", kind: "popup" }) openOverlay({ mod: "menu" })')
-_tabs = theme.herdr_app_patch("tabs", "h_flex().h(29).px(10).gap(7).rounded(7)")
-_ok = _out == _want and _tabs == "h_flex().h_full().px(10).gap(7).rounded(0)" and theme.herdr_app_patch("tabs", "nothing here") == "nothing here"
+_tabs = theme.herdr_app_patch("sheet-tabs", "const TAB_HEIGHT = 35;\nh_flex().h(28).rounded(7)")
+_none = theme.herdr_app_patch("sheet-tabs", "nothing here")   # prints the loud warnings (a gone pattern), the text stays
+_ok = (_out == _want and _tabs == "const TAB_HEIGHT = 25;\nh_flex().h(28).rounded(0)" and _none == "nothing here"
+       and theme.herdr_app_patch("sheet-tabs", "const TAB_HEIGHT = 35;", main=False) == "const TAB_HEIGHT = 35;")
 fails += not _ok
 print(f"{'ok  ' if _ok else 'FAIL'} herdr-app mod patch {'' if _ok else (_out, _tabs)}")
 

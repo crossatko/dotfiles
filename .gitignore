@@ -31,3 +31,6 @@ config/theme/blobs/target/
 __pycache__/
 scratchpad/
 config/opencode/service.json
+# Herdr writes its API typings into every mod folder (here through the symlink): vendor code, never tracked
+config/herdr-app/mods/*/gpui-kit.d.ts
+config/herdr-app/mods/*/jsconfig.json

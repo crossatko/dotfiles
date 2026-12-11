@@ -4993,60 +4993,128 @@ def deploy_herdr():
 
 
 HERDR_APP_DIR = Path.home() / ".config/herdr-app"
+HERDR_APP_SRC = ROOT.parent / "herdr-app"   # tracked: keys.json (the keys) and mods/<name>/ (our own mods, e.g. zellij-modes)
 # The shipped mods the `shell` layout shows, derived at deploy into mods/shell-<name>/ (the shipped ones are read-only, replaced on
-# every app start, and Herdr's code does not belong in this repo): square corners everywhere, flat tabs. A pattern that no longer
-# matches after an app update is a silent no-op (the mod then just keeps that bit of the shipped look).
-HERDR_APP_MODS = ("tabs", "spaces", "agents", "workspace-chrome", "workspace-status", "pane", "files", "changes")
+# every app start, and Herdr's code does not belong in this repo): every file of the mod is copied, square corners everywhere, a flat
+# terminal-style tab line. Patches are regexes on the shipped text, so an app update flows in; one that no longer matches prints a
+# warning at the render (the mod then keeps that bit of the shipped look).
+HERDR_APP_MODS = ("sheet-tabs", "sheet-side", "files", "changes")
 HERDR_APP_PATCHES = {   # mod -> [(regex, replacement)] applied to main.js after the generic square-corner pass
-    "tabs": [
-        (r"\.h\(29\)\.px\(10\)\.gap\(7\)", ".h_full().px(10).gap(7)"),                                  # a tab fills the bar, no pill
-        (r"\.border\(1\)\.border_color\(c\.active \? t\.border : t\.chrome\)", ".border_r(1).border_color(t.border)"),
-        (r"\.px\(10\)\.pl\(lightsPadding\)\.gap\(3\)", ".px(0).pl(lightsPadding).gap(0)"),            # no bar padding / gap
-        (r"(\?\? 0\)\)\s*: )10;", r"\g<1>0;"),                                                          # (macOS traffic-light padding stays)
-        (r"\.gap\(3\)\.overflow_x_scrollbar\(\)", ".gap(0).overflow_x_scrollbar()"),
-        (r"\.bg\(t\.chrome\)\.border_b\(1\)", ".bg(t.chrome).border_t(1)"),                           # the bar sits below the panes
+    "sheet-tabs": [
+        (r"const TAB_HEIGHT = 35;", "const TAB_HEIGHT = 25;"),                                           # a 26px bar under a 1px border
+        (r"const left = Math\.max\(compact \? 4 : 11, lightsPadding\);", "const left = lightsPadding;"),   # first tab flush with the pane edge
+        (r"const sheetColor = [^\n]*;", "const sheetColor = null;"),                                      # no per-program tab colour
+        (r"const sheetInk = [^\n]*;", "const sheetInk = null;"),
+        (r"const closeInk = [^\n]*;", "const closeInk = t.accent_foreground;"),
+        (r"const ink = c\.active \? sheetInk \?\? t\.foreground : t\.muted;", "const ink = c.active ? t.accent_foreground : t.muted;"),
+        (r"el\.bg\(sheetColor \?\? t\.background\)\.font_medium\(\)", "el.bg(t.accent).font_medium()"),   # the active tab is an accent block
+        (r"\n\s*\.when\(c\.active && !compact, el => el\.px\(9\)\)", ""),                               # no curved feet
+        (r'\n(\s*)\.child\(tab\)\n\s*\.when\(c\.active && !compact, el => el\.child\(foot\("left"\)\.left\(0\)\)\)\n'
+         r'\s*\.when\(c\.active && !compact, el => el\.child\(foot\("right"\)\.right\(0\)\)\);', r"\n\1.child(tab);"),
+        (r'(\.id\("sheet-tab-row"\)\.relative\(\)\.size_full\(\)\.min_w\(0\)\.pl\(left\)\.pr\(right\))',
+         r"\1.bg(t.chrome).border_t(1).border_color(t.border)"),                                          # the one line over the bottom row
+    ],
+    "sheet-side": [   # the footer shares the bottom row: 26px with the same 1px line
+        (r'\.id\("sheet-machines"\)\.h\(28\)', '.id("sheet-machines").h(25)'),
+        (r"\.id\(id\)\.size\(26\)\.flex_none\(\)", ".id(id).size(24).flex_none()"),
     ],
 }
-_ROUND = re.compile(r"((?:\.size\([1-8]\)(?:\.\w+\([^()]*\))*?)?)\.rounded(_(?:t|b|l|r|tl|tr|bl|br))?\(([^()]*)\)")
+HERDR_APP_PATCHES["sheet-tabs"].append((r"\.rounded\(round \? size / 2 : 6\)", ".rounded(round ? size / 2 : 0)"))   # square buttons stay round when `round`
+_ROUND = re.compile(r"((?:\.size\((?:[1-9]|1[0-6])\)(?:\.\w+\([^()]*\))*?)?)\.rounded(_(?:t|b|l|r|tl|tr|bl|br))?\((\d+(?:\.\d+)?)\)")
+HERDR_APP_KEEP = ("gpui-kit.d.ts", "jsconfig.json")   # the app writes these into every mod folder: never copied, never pruned
+HERDR_APP_ROUND_FILES = ("menus.js",)                 # popups and menus stay round: no corner pass
 
 
-def herdr_app_patch(name, text):
-    """main.js of a shipped mod -> the square-cornered copy named shell-<name>. Corners become 0 except status dots (a `.size(1..8)`
-    element: `.size(6).rounded(3)`, `.rounded_full()` is not matched at all); a mod that opens itself by name opens its copy."""
-    text = _ROUND.sub(lambda m: m.group(0) if m.group(1) else f".rounded{m.group(2) or ''}(0)", text)
-    for pat, rep in HERDR_APP_PATCHES.get(name, []):
+def herdr_app_patch(name, text, main=True, square=True):
+    """A .js file of a shipped mod -> the square-cornered copy named shell-<name>. Corners given as a number become 0, except small
+    elements (a `.size(1..16)` chain: status and colour dots, `.size(9).rounded(3)`) and computed ones (`.rounded(round ? ..)`);
+    `.rounded_full()` is not matched at all. A mod that opens itself by name opens its copy.
+    main: the file is the mod's main.js, where HERDR_APP_PATCHES apply (a pattern that matches nothing prints a warning);
+    square False: no corner pass."""
+    if square:
+        text = _ROUND.sub(lambda m: m.group(0) if m.group(1) else f".rounded{m.group(2) or ''}(0)", text)
+    for pat, rep in (HERDR_APP_PATCHES.get(name, []) if main else []):
         try:
-            text = re.sub(pat, rep, text)
-        except re.error:
-            pass
+            text, n = re.subn(pat, rep, text)
+        except re.error as e:
+            n = 0
+            print(f"theme: herdr-app: {name}: bad patch pattern {pat[:40]!r}: {e}")
+        if not n:
+            print(f"theme: herdr-app: {name}: patch no longer matches (app update?): {pat[:60]!r}")
     return re.sub(r'(\bmod"?:\s*)"%s"' % re.escape(name), r'\g<1>"shell-%s"' % name, text)
+
+
+def write_bytes_atomic(path, data):
+    """write_atomic for any file: not rewritten when the bytes are the same."""
+    try:
+        if path.read_bytes() == data:
+            return False
+    except OSError:
+        pass
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+    CHANGED.add(str(path))
+    return True
+
+
+def deploy_herdr_mod(src, dest, name):
+    """Mirror the shipped mod folder src into dest: .js files go through herdr_app_patch (menus.js without the corner pass), other
+    files are copied as bytes, each written only when changed. Files of dest that are no longer in src are removed (an app update
+    that drops a file); HERDR_APP_KEEP files are the app's own and stay."""
+    dest.mkdir(parents=True, exist_ok=True)
+    seen = set()
+    for f in sorted(src.rglob("*")):
+        rel = f.relative_to(src)
+        if not f.is_file() or f.name in HERDR_APP_KEEP:
+            continue
+        seen.add(rel)
+        data = f.read_bytes()
+        if f.suffix == ".js":
+            data = herdr_app_patch(name, data.decode(), main=rel == Path("main.js"), square=f.name not in HERDR_APP_ROUND_FILES).encode()
+        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+        write_bytes_atomic(dest / rel, data)
+    for f in sorted(dest.rglob("*")):
+        if f.is_file() and f.name not in HERDR_APP_KEEP and f.relative_to(dest) not in seen:
+            f.unlink()
 
 
 def deploy_herdr_app():
     """Herdr desktop app (only when ~/.config/herdr-app exists): themes/wall.json, layouts/shell.json and the patched copies
     mods/shell-<name>/ of the shipped mods (herdr_app_patch), each written only when changed, so an app update flows in at the
-    next render. Hot-reloaded by the app. Nothing else there is touched (settings.json never). A failure never breaks apply."""
+    next render. Hot-reloaded by the app. keys.json and mods/zellij-modes are links into config/herdr-app (install.sh), only
+    checked here. Nothing else there is touched (settings.json never). Each step has its own try: a failure never breaks apply
+    nor the other steps; shell.json stays as it was when a mod it names could not be deployed."""
     if not HERDR_APP_DIR.is_dir():
         return
+    mods_ok = True
     for name in HERDR_APP_MODS:   # before the layout, which names them
         shipped = HERDR_APP_DIR / "mods" / name
         try:
             if (shipped / "main.js").exists():
-                dest = HERDR_APP_DIR / "mods" / f"shell-{name}"
-                dest.mkdir(parents=True, exist_ok=True)
-                write_atomic(dest / "main.js", herdr_app_patch(name, (shipped / "main.js").read_text()))
-                if (shipped / "mod.json").exists():
-                    write_atomic(dest / "mod.json", (shipped / "mod.json").read_text())
-        except (OSError, ValueError) as e:
+                deploy_herdr_mod(shipped, HERDR_APP_DIR / "mods" / f"shell-{name}", name)
+            else:
+                mods_ok = False
+                print(f"theme: herdr-app: shipped mod {name} not found (app update?): the shell layout needs it")
+        except (OSError, ValueError) as e:   # (UnicodeDecodeError is a ValueError)
+            mods_ok = False
             print(f"theme: herdr-app: {name}: {e}")
-    try:
-        for src, sub in (("herdr-app-theme.json", "themes/wall.json"), ("herdr-app-layout.json", "layouts/shell.json")):
+    for src, sub in (("herdr-app-theme.json", "themes/wall.json"), ("herdr-app-layout.json", "layouts/shell.json")):
+        try:
             f = OUT / src
-            if f.exists():
+            if sub.startswith("layouts/") and not mods_ok:
+                print(f"theme: herdr-app: a mod of the shell layout failed, {sub} stays as it was")
+            elif f.exists():
                 (HERDR_APP_DIR / sub).parent.mkdir(exist_ok=True)
                 write_atomic(HERDR_APP_DIR / sub, f.read_text())
-    except (OSError, ValueError) as e:
-        print(f"theme: herdr-app: {e}")
+        except (OSError, ValueError) as e:
+            print(f"theme: herdr-app: {sub}: {e}")
+    for rel in ("keys.json", "mods/zellij-modes"):   # ours: linked by install.sh, the shell layout names zellij-modes
+        try:
+            if (HERDR_APP_DIR / rel).resolve() != (HERDR_APP_SRC / rel).resolve():
+                print(f"theme: herdr-app: {rel} is not linked to config/herdr-app (run ./install.sh --only links)")
+        except OSError as e:
+            print(f"theme: herdr-app: {rel}: {e}")
 
 
 def linked_worktree():
@@ -6307,7 +6375,7 @@ def main(argv):
         return analyze_library()
     if cmd == "build-helper":   # theme-blobs (blobs/, Rust): the native standout pass
         return build_helper()
-    if cmd in ("render", "mode-apply"):   # (apply & co: apply_fast takes the short state.lock, its worker apply.lock)
+    if cmd in ("render", "mode-apply", "herdr-app"):   # (apply & co: apply_fast takes the short state.lock, its worker apply.lock)
         apply_lock()
     if cmd in ("apply", "clear", "primary", "link", "unlink", "render", "mode-apply", "apply-bg"):
         migrate_glass_modes()   # before any reload: managed.lua reads the per-mode glass sets
@@ -6354,6 +6422,12 @@ def main(argv):
     CHANGED.clear()
     render_all(pal, cfg, mode, dark)
     if os.environ.get("THEME_OUT_DIR"):   # a redirected out/ is a test render: never repoint the live ~/.config links or apps at it
+        return
+    if cmd == "herdr-app":   # theme.py herdr-app: renders all of out/, deploys only the Herdr desktop app's files (layout, theme, mod copies)
+        if linked_worktree():
+            print("theme: linked git worktree, not deploying to the home directory (THEME_ALLOW_WORKTREE=1 overrides)")
+            return
+        deploy_herdr_app()
         return
     deploy(cfg, pal, mode)
     apply_brave(cfg, pal, mode)
