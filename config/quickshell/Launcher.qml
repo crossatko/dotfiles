@@ -182,8 +182,10 @@ ModalMenu {
     function refresh(keep) {
         const q = argItem ? argQuery : query.trim()     // under a text prompt the field holds the argument, not a filter
         if (section !== "") {                           // inside a section: only its rows, filtered with the ranker (no usage)
+            if (section === "twitch") secSrc.search(q)   // channel search for channels that are not followed (debounced, async; no-op without app support)
             let rows = section === "jellyfin" ? jfSrc.listFor(q) : section === "vms" ? vmSrc.listFor(q) : secSrc.rows(section)   // jellyfin: nested level / server search, no usage ranking
             if (q !== "" && section !== "jellyfin" && !(section === "vms" && vmSrc.unranked(q))) rows = secSrc.extra(section, q).concat(Ranker.rank(rows, q, {}, Date.now(), { limit: 50 }).map(r => r.item))
+            if (q !== "" && section === "twitch") rows = rows.concat(secSrc.searchTail(section, q, rows))   // channels that are not followed, below the followed matches
             const prevId = keep && results[sel] ? results[sel].id : ""
             const hadStop = results.some(r => r.kind === "rec-stop")
             // a status block (Loading / error / Try again rows) that gets replaced hands the selection to the row now at its first position,
@@ -305,7 +307,9 @@ ModalMenu {
             const id = "sec:twitch:" + secSrc.vodLogin
             secSrc.leaveVods()
             confirmId = ""; histPos = -1
-            input.text = ""
+            // a channel that came from the channel search is not in the plain list: keep the query so the row is still there
+            const mem = viewMem[viewKey]
+            input.text = mem && mem.query !== "" && !secSrc.twitchRows.some(r => r.id === id) ? mem.query : ""
             refresh()
             const i = results.findIndex(r => r.id === id)
             if (!restoreView() && i > 0) { sel = i; first = Math.max(0, i - numResults + 1) }
