@@ -58,6 +58,8 @@ const MODES = {
     if (k === "G") return s({ to: "bottom" });
   },
 };
+// Global keys sent as "zellij-modes.<name>" that are not modes: direction for pane.go, tab command at the edge.
+const EDGE = { "go-left": ["left", "tab.prev"], "go-right": ["right", "tab.next"] };
 // Held keys repeat: fine for "stay" actions, but a one-shot command (split, close, ...) runs once per press.
 const LABEL = { normal: "NORMAL", pane: "-- PANE --", tab: "-- TAB --", resize: "-- RESIZE --", move: "-- MOVE --", session: "-- SPACE --", scroll: "-- SCROLL --" };
 
@@ -71,11 +73,21 @@ export default class Modes extends View {
       for (;;) {
         const c = await nextCommand();
         const m = String(c).split(/[.:]/).pop();
-        if (MODES[m]) this.toggle(m, cx);
+        if (EDGE[m]) this.goOrTab(...EDGE[m], cx);
+        else if (MODES[m]) this.toggle(m, cx);
         else if (m === "normal") this.leave(cx, true);
         cx.notify();
       }
     });
+  }
+
+  // alt-h/l: the pane in that direction; at the tab's edge (pane.go moved nothing), the tab on that side.
+  goOrTab(dir, tabCmd, cx) {
+    const before = focused()?.pane;
+    run("pane.go", { direction: dir });
+    if (focused()?.pane !== before) return;
+    // pane.go may land after the call returns: look again before treating it as the edge.
+    cx.timer.after(60, () => { if (focused()?.pane === before) run(tabCmd); });
   }
 
   async close() {
