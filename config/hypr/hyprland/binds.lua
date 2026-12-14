@@ -85,9 +85,9 @@ for key, dir in pairs(directions) do
 	bind({ mod, alt, key }, "Move window " .. dir, hl.dsp.window.move({ direction = dir, group_aware = true }))
 end
 
--- right Alt + h/j/k/l (and + SHIFT) reach herdr-app as Alt + key: right Alt is AltGr (MOD5) now, which the app
+-- right Alt + h/j/k/l and arrows (and + SHIFT) reach herdr-app as Alt + key: right Alt is AltGr (MOD5) now, which the app
 -- does not read as Alt. Other windows get the keys unchanged.
-for key, _ in pairs(directions) do
+for _, key in ipairs({ "h", "j", "k", "l", "left", "down", "up", "right" }) do
 	for _, shift in ipairs({ false, true }) do
 		local keys = shift and { alt, "SHIFT", key } or { alt, key }
 		bind(keys, "herdr-app: Alt + " .. (shift and "SHIFT + " or "") .. key, function()
