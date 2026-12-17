@@ -108,7 +108,11 @@ if host.is_battlestation then
 		ipad = {
 			output = "IPAD",
 			mode = mw .. "x" .. mh .. "@60",
-			position = string.format("%dx%d", math.floor(px + (pw / ps - mw / scale) / 2 + 0.5), math.floor(py + ph / ps + 0.5)),
+			position = string.format(
+				"%dx%d",
+				math.floor(px + (pw / ps - mw / scale) / 2 + 0.5),
+				math.floor(py + ph / ps + 0.5)
+			),
 			scale = scale,
 		}
 		hl.monitor(ipad)
