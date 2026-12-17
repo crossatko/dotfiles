@@ -54,6 +54,10 @@ done
 link "$CONFIG_DIR/ghostty/macos.conf" "$HOME/Library/Application Support/com.mitchellh.ghostty/config"
 link "$CONFIG_DIR/shell/zshrc" "$HOME/.zshrc"
 link "$DOTFILES_DIR/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+# Herdr desktop app scripts for Claude Code: linked to a fixed place, then wired into Claude's user settings (statusLine + subagent hooks)
+link "$CONFIG_DIR/herdr/claude-ctx.sh" "$HOME/.local/bin/herdr-claude-ctx.sh"
+link "$CONFIG_DIR/herdr/claude-subagents.sh" "$HOME/.local/bin/herdr-claude-subagents.sh"
+bash "$CONFIG_DIR/herdr/claude-hooks-install.sh" $([ "$DRY" = 1 ] && echo --dry-run)
 
 # The repo is public: enable the privacy pre-commit hook for this clone
 if [ "$(git -C "$DOTFILES_DIR" config --get core.hooksPath 2>/dev/null || true)" = .githooks ]; then

@@ -909,6 +909,10 @@ stage_links() {
     link "$CONFIG_DIR/herdr-app/keys.json" "$HOME/.config/herdr-app/keys.json"
     link "$CONFIG_DIR/herdr-app/mods/zellij-modes" "$HOME/.config/herdr-app/mods/zellij-modes"
   fi
+  # Herdr desktop app scripts for Claude Code: linked to a fixed place, then wired into Claude's user settings (statusLine + subagent hooks)
+  link "$CONFIG_DIR/herdr/claude-ctx.sh" "$HOME/.local/bin/herdr-claude-ctx.sh"
+  link "$CONFIG_DIR/herdr/claude-subagents.sh" "$HOME/.local/bin/herdr-claude-subagents.sh"
+  bash "$CONFIG_DIR/herdr/claude-hooks-install.sh" $([ "$DRY" = 1 ] && echo --dry-run)
   # Pi: only the non-secret files, one by one (auth.json, sessions, caches stay local); Pi reads ~/.pi/agent, not ~/.config
   link "$CONFIG_DIR/pi/settings.json" "$HOME/.pi/agent/settings.json"
   link "$CONFIG_DIR/pi/models.json" "$HOME/.pi/agent/models.json"

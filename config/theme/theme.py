@@ -4999,7 +4999,7 @@ HERDR_APP_SRC = ROOT.parent / "herdr-app"   # tracked: keys.json (the keys) and 
 # terminal-style tab line. Patches are regexes on the shipped text, so an app update flows in; one that no longer matches prints a
 # warning at the render (the mod then keeps that bit of the shipped look).
 HERDR_APP_MODS = ("sheet-tabs", "sheet-side", "files", "changes")
-HERDR_APP_PATCHES = {   # mod -> [(regex, replacement)] applied to main.js after the generic square-corner pass
+HERDR_APP_PATCHES = {   # mod -> [(regex, replacement)] applied to main.js after the generic square-corner pass; "mod/file.js" -> patches of another file (see HERDR_ALL_OR_NONE)
     "sheet-tabs": [
         (r"const TAB_HEIGHT = 35;", "const TAB_HEIGHT = 25;"),                                           # a 26px bar under a 1px border
         (r"const left = Math\.max\(compact \? 4 : 11, lightsPadding\);", "const left = lightsPadding;"),   # first tab flush with the pane edge
@@ -5020,20 +5020,73 @@ HERDR_APP_PATCHES = {   # mod -> [(regex, replacement)] applied to main.js after
     ],
 }
 HERDR_APP_PATCHES["sheet-tabs"].append((r"\.rounded\(round \? size / 2 : 6\)", ".rounded(round ? size / 2 : 0)"))   # square buttons stay round when `round`
+# The Agents panel of the shell layout (sheet-side/agents.js): two rows per agent (the second from herdr-agent-meta.js, our own code),
+# idle agents expanded and drawn dim. Patterns match the text after the corner pass (`.rounded(0)`).
+HERDR_APP_PATCHES["sheet-side/agents.js"] = []   # filled by herdr_agent_patches() at deploy; the key tells deploy_herdr_mod to patch this file
+HERDR_ALL_OR_NONE = ("sheet-side/agents.js",)   # patch lists whose entries depend on each other: each must match exactly once, else none apply
+
+
+def herdr_agent_patches():
+    """The agents.js patches; read lazily so a missing herdr-agent-meta.js only skips this feature (OSError)."""
+    meta = (ROOT / "herdr-agent-meta.js").read_text()
+    return [
+    (r'import \{ h_flex \} from "gpui-base";', 'import { h_flex, v_flex } from "gpui-base";'),
+    (r"\nexport class AgentList \{", lambda m: "\n" + meta + m.group(0)),
+    (r'localStorage\.getItem\("idle\.open"\) === "true"', 'localStorage.getItem("idle.open.v2") !== "false"'),   # idle starts expanded (own key: an old collapsed choice is dropped)
+    (r'localStorage\.setItem\("idle\.open", ', 'localStorage.setItem("idle.open.v2", '),
+    (r"const all = terminals\(\);", "const all = terminals();\n    this.byAddr = new Map(all.map(k => [k.address, k]));"),
+    (r"(const listed = new Map\(list\.map\(a => \[a\.address, a\.status\]\)\);)", r"\1\n    this.multi = new Set(list.map(a => machineOf(a.address))).size > 1;   // agents on 2+ machines: rows name theirs"),
+    (r"const full = byPriority \|\| a\.pinned;", "const full = byPriority || a.pinned;\n    const meta = agentMeta(t, a, this.byAddr?.get(a.address), a.status === 'idle' && !a.focused, { machine: this.multi ? machineOf(a.address) || 'local' : null });"),
+    (r"h_flex\(\)(\.id\(`agent-\$\{a\.address\}`\))\.h\(30\)\.px\(8\)\.gap\(7\)(\.rounded\(0\)\.flex_none\(\))\.items_center\(\)",
+     r"v_flex()\1.h(meta ? 48 : 32).px(8).gap(3)\2.justify_center()"),   # a column: line 1, then the second row under all of it
+    (r"(\.when\(Boolean\(pic\), el => el\.child\(div\(\)\.id\(`agent-icon-)",
+     r"\n      .child(h_flex().w_full().min_w(0).items_center().gap(7)\n      \1"),   # line 1 opens: icon, title, age, mark
+    (r"(\.child\(mark\(t, a\.status, byPriority && !a\.pinned\)\));",
+     r"\1)\n      .when(Boolean(meta), el => el.child(h_flex().w_full().min_w(0).pl(22).child(meta)));"),   # line 1 closes; row 2 spans the full width
+    (r"(function appIcon\(program, size, t)\) \{\n(  if \(!program\?\.icon\) return null;)",
+     r"\1, mono = false) {\n\2\n  if (mono) return svg(program.icon).size(size).flex_none().text_color(t.dim);   // one grey colour, drawn as a mask"),
+    (r"const pic = appIcon\(a\.program, 15, t\);", "const pic = appIcon(a.program, 15, t, a.status === 'idle' && !a.focused);"),   # idle: grey icon
+    (r"\.max_w\(full && detail \? 112 : 200\)", ""),   # no cap: the title keeps its width, the detail fills the rest
+    (r"\n      \.when\(Boolean\(machine\), el => el\.child\(div\(\)\.text_size\(10\)\.text_color\(t\.dim\)\.child\(machine\)\)\)", ""),   # no machine label
+    (r"(?s)\n      \.when\(members\.length > 0, el => el\.child\(h_flex\(\)\.id\(`helper-fold-.*?members\.length\){5}", ""),   # no fold button
+    (r"\n        \.when\(members\.length > 0 && !forced, icon => icon\.on_click\(toggle\)\)", ""),
+    (r'const folded = \(choices\[a\.address\] \?\? layoutOptions\(\)\.helpers === "folded"\) && !forced;', "const folded = false;"),   # helpers and subagents always shown
+    (r"(?s)\n  subRow\(t, parent, \{ terminal: k, status, lines \}, shown, listed, byPriority\) \{.*?\n  \}\n",
+     "\n  subRow(t, parent, kid, shown, listed, byPriority) { return helperRow(t, parent, kid, shown, listed, byPriority); }\n"),   # helper rows: herdr-agent-meta.js
+    (r"(kids\.map\(k => this\.subRow\(t, a\.address, k, shown, listed, byPriority\)\)\))\];",
+     r"\1, ...(folded && kids.length ? [] : subagentRows(t, a, this.byAddr?.get(a.address), now, () => run('pane.focus', { pane: a.pane })))];"),   # Claude subagents under the agent
+    ]
 _ROUND = re.compile(r"((?:\.size\((?:[1-9]|1[0-6])\)(?:\.\w+\([^()]*\))*?)?)\.rounded(_(?:t|b|l|r|tl|tr|bl|br))?\((\d+(?:\.\d+)?)\)")
 HERDR_APP_KEEP = ("gpui-kit.d.ts", "jsconfig.json")   # the app writes these into every mod folder: never copied, never pruned
 HERDR_APP_ROUND_FILES = ("menus.js",)                 # popups and menus stay round: no corner pass
 
 
-def herdr_app_patch(name, text, main=True, square=True):
+def herdr_app_patch(name, text, main=True, square=True, key=None):
     """A .js file of a shipped mod -> the square-cornered copy named shell-<name>. Corners given as a number become 0, except small
     elements (a `.size(1..16)` chain: status and colour dots, `.size(9).rounded(3)`) and computed ones (`.rounded(round ? ..)`);
     `.rounded_full()` is not matched at all. A mod that opens itself by name opens its copy.
-    main: the file is the mod's main.js, where HERDR_APP_PATCHES apply (a pattern that matches nothing prints a warning);
+    main: the file is the mod's main.js, where HERDR_APP_PATCHES[name] apply (a pattern that matches nothing prints a warning);
+    key: "mod/file.js" of another file with its own HERDR_APP_PATCHES entry (a list in HERDR_ALL_OR_NONE is applied whole or not at all);
     square False: no corner pass."""
     if square:
         text = _ROUND.sub(lambda m: m.group(0) if m.group(1) else f".rounded{m.group(2) or ''}(0)", text)
-    for pat, rep in (HERDR_APP_PATCHES.get(name, []) if main else []):
+    patches = HERDR_APP_PATCHES.get(key or name, []) if main or key else []
+    if key in HERDR_ALL_OR_NONE:
+        try:
+            tried, ok = text, True
+            for pat, rep in herdr_agent_patches():
+                tried, n = re.subn(pat, rep, tried)
+                if n != 1:
+                    ok = False
+                    print(f"theme: herdr-app: {key}: patch matched {n} times (app update?): {pat[:60]!r}")
+            if ok:
+                text = tried
+            else:
+                print(f"theme: herdr-app: {key}: no patch applied, the shipped agents panel stays")
+        except (OSError, re.error) as e:
+            print(f"theme: herdr-app: {key}: patches skipped: {e}")
+        patches = []
+    for pat, rep in patches:
         try:
             text, n = re.subn(pat, rep, text)
         except re.error as e:
@@ -5071,7 +5124,8 @@ def deploy_herdr_mod(src, dest, name):
         seen.add(rel)
         data = f.read_bytes()
         if f.suffix == ".js":
-            data = herdr_app_patch(name, data.decode(), main=rel == Path("main.js"), square=f.name not in HERDR_APP_ROUND_FILES).encode()
+            key = f"{name}/{rel}" if f"{name}/{rel}" in HERDR_APP_PATCHES else None   # patches of a file other than main.js
+            data = herdr_app_patch(name, data.decode(), main=rel == Path("main.js"), square=f.name not in HERDR_APP_ROUND_FILES, key=key).encode()
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         write_bytes_atomic(dest / rel, data)
     for f in sorted(dest.rglob("*")):
